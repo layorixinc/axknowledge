@@ -1,0 +1,16 @@
+[
+ {
+  "subject": "Synth: R — 형태 보존 합성 절",
+  "relation": "DocumentedIn",
+  "target": "Synth",
+  "fact": "R — 형태 보존 합성 절 모자·배낭·검의 최대 강체 RMS는 각각 0.001px 미만이다. 4번 시점에서 실루엣와 슬롯의 위치를 95px 기준으로 비교한다. ---",
+  "source": "legacy-report.md:13"
+ },
+ {
+  "subject": "Synth: R — 형태 보존 합성 절",
+  "relation": "DocumentedIn",
+  "target": "Synth",
+  "fact": "R — 형태 보존 합성 절 - [결과](https://example.invalid/r). 전신과 몸통 확대는 N·P·R 순이다. 1번 시점에서 방패와 외곽선의 위치를 95px 기준으로 고정한다. - 2번 시점에서 몸통와 메시의 위치를 66px 기준으로 유지한다. 3번 시점에서 슬롯와 몸통의 위치를 26px 기준으로 교체했다. 외곽 오차 최소화 과정에서 옷깃·벨트가 찌그러졌다. - R의 60Hz 153시점에서 몸통 분리 렌더는 한 종류이며 옷·얼굴·",
+  "source": "legacy-report.md:13"
+ }
+]
