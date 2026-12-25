@@ -1,6 +1,6 @@
 # WO-10 일괄 등록·일괄 연결 MCP 도구
 
-상태: 기획 확정 · 설계 확정 · 구현 완료 · 라이브 검증 완료(개발) · 운영 반영 승인 대기
+상태: 기획 확정 · 설계 확정 · 구현 완료 · 라이브 검증 완료(개발) · 운영 반영 완료 (2026-12-26)
 
 ## 1. 기획
 
@@ -64,3 +64,12 @@
 | L1 | 통과 | 개발 서버 `kg knowledge_remember_many`: ValidatedBy 2 created, 같은 주체 Decision 두 개 중 둘째 conflict, 민감정보 error → 재전송 duplicate 3·conflict 1·error 1. `kg knowledge_link_many`: linked 2·없는 대상 NOT_FOUND → 재전송 exists 2 |
 
 구현 중 발견·수정: `kg` CLI의 자동 옵션이 객체 배열(`--items`, `--links`)을 문자열로 보내 서버가 거절했다. 객체 배열 옵션은 JSON(배열 하나 또는 옵션마다 객체 하나)으로 받는다. 문자열 배열(`--spaces`)은 그대로다. 일반 경로 `kg call TOOL --json '{…}'`도 쓸 수 있다.
+
+## 운영 반영 (사용자 승인 2026-12-26)
+
+WO-10과 KG-43을 함께 반영했다.
+
+- 사전 점검: 운영 배포 파일이 직전 배포본과 일치. 백업 `knowledge-20261225T171200205771Z` 성공·격리 복구 검증(공간 26, Claim 17,929, 버전 17,997, 벡터 17,523).
+- 롤백 사본 `~/.local/share/knowledge-backups/rollback-wo10-kg43-20261226T021237.tar.gz`(교체 전 파일, `web/package*.json`, `web/dist`, 0600). 새 파일: `test_bulk.py`, `web/src/graphForce.ts`, `web/src/graphForce.test.ts`.
+- 배포: `graph.py`, `kg.py`(권한 0711 유지), `server.py`, `workflow.py`, 스킬 문서, 웹 소스·의존성 목록, 테스트. 운영 `web`에서 `npm ci`(d3-force 설치) → 빌드 → 웹 단위 15 통과, Python 단위 테스트 OK → `knowledge-service` 재시작.
+- 점검(쓰기 없음): 서비스 active, 웹 200, MCP 도구 18개(`knowledge_remember_many`, `knowledge_link_many`), `kg doctor` 정상. 전역 `kg`로 빈 일괄 요청 → `INVALID_ARGUMENT`(아무것도 쓰지 않음). 운영 웹 실제 Chrome(읽기만): "Spine 몸통 울렁임" 검색 개요 34노드 겹침 0·화면 밖 0, 기록 열기와 자동 정리 겹침 0, 페이지 오류 0(`evidence/kg43-prod.png`).

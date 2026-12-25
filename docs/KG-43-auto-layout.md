@@ -1,6 +1,6 @@
 # KG-43 지식 그래프 자동 배치
 
-상태: 조사 완료 · 후보 선정 · 설계 확정 · 구현 완료 · 라이브 검증 완료(개발) · 운영 반영 승인 대기
+상태: 조사 완료 · 후보 선정 · 설계 확정 · 구현 완료 · 라이브 검증 완료(개발) · 운영 반영 완료 (2026-12-26)
 
 ## 1. 기획
 
@@ -87,3 +87,12 @@
 - 개발 서버 재시작 시 LAN 브라우저 연결이 TIME_WAIT로 남아 18743 포트를 못 잡던 문제: `dev.py`가 `SO_REUSEADDR`로 포트를 확인한다.
 
 의존성: `d3-force` 3.0.1(ISC), `@types/d3-force`(개발). 웹 번들 713.0 → 728.6KB(gzip 227.2 → 233.3KB).
+
+## 운영 반영 (사용자 승인 2026-12-26)
+
+WO-10과 KG-43을 함께 반영했다.
+
+- 사전 점검: 운영 배포 파일이 직전 배포본과 일치. 백업 `knowledge-20261225T171200205771Z` 성공·격리 복구 검증(공간 26, Claim 17,929, 버전 17,997, 벡터 17,523).
+- 롤백 사본 `~/.local/share/knowledge-backups/rollback-wo10-kg43-20261226T021237.tar.gz`(교체 전 파일, `web/package*.json`, `web/dist`, 0600). 새 파일: `test_bulk.py`, `web/src/graphForce.ts`, `web/src/graphForce.test.ts`.
+- 배포: `graph.py`, `kg.py`(권한 0711 유지), `server.py`, `workflow.py`, 스킬 문서, 웹 소스·의존성 목록, 테스트. 운영 `web`에서 `npm ci`(d3-force 설치) → 빌드 → 웹 단위 15 통과, Python 단위 테스트 OK → `knowledge-service` 재시작.
+- 점검(쓰기 없음): 서비스 active, 웹 200, MCP 도구 18개(`knowledge_remember_many`, `knowledge_link_many`), `kg doctor` 정상. 전역 `kg`로 빈 일괄 요청 → `INVALID_ARGUMENT`(아무것도 쓰지 않음). 운영 웹 실제 Chrome(읽기만): "Spine 몸통 울렁임" 검색 개요 34노드 겹침 0·화면 밖 0, 기록 열기와 자동 정리 겹침 0, 페이지 오류 0(`evidence/kg43-prod.png`).
