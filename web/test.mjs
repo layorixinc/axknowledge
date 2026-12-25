@@ -51,6 +51,18 @@ try {
   const a = await session(),
     c = await session();
   const btn = (p, id) => p.getByTestId(id).click();
+  // Pairs of drawn node boxes that overlap (KG-43).
+  const overlaps = (p) =>
+    p.evaluate(() => {
+      const boxes = document.querySelector(".gp-canvas")._cyreg.cy.nodes().map((n) => n.boundingBox());
+      let n = 0;
+      for (let i = 0; i < boxes.length; i++)
+        for (let j = i + 1; j < boxes.length; j++) {
+          const a = boxes[i], b = boxes[j];
+          if (a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2) n++;
+        }
+      return n;
+    });
   const input = (p, k) => p.locator(`[name=${k}]`);
   await a.click("#new");
   const fields = {
@@ -74,6 +86,11 @@ try {
   await btn(a, "graph-more");
   await status(a, "노드 26/300 · 펼침 1");
   assert(await a.getByTestId("graph-collapse").isDisabled());
+  // KG-43: the first view and "자동 정리" leave no overlapping node boxes; tidying keeps every node.
+  assert.equal(await overlaps(a), 0);
+  await btn(a, "graph-relayout");
+  assert.equal(await overlaps(a), 0);
+  await status(a, "노드 26/300 · 펼침 1");
   await c.locator(".result").filter({ hasText: "Example" }).first().click();
   await input(c, "fact").fill("다른 초안");
   await input(a, "fact").fill("새 본문");
@@ -108,6 +125,8 @@ try {
   const r = await session();
   await r.fill("#query", "Example");
   await r.press("#query", "Enter");
+  await r.waitForSelector("canvas");
+  assert.equal(await overlaps(r), 0);
   await r.locator(".result").filter({ hasText: "Example" }).first().click();
   await r.waitForSelector("canvas");
   // WO-09: every search result shows its score as a pill in the title line, and matched words.

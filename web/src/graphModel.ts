@@ -59,7 +59,7 @@ export type Model = {
 export type PageResult = { model: Model; added: string[] } | { refused: true; needed: number };
 /** Plain Cytoscape element definition. */
 export type Element = {
-  data: { id: string; label: string; source?: string; target?: string; level?: number };
+  data: { id: string; label: string; source?: string; target?: string };
   classes: string;
 };
 export type ReplayStep = { id: string; cursor: Cursor };
@@ -292,7 +292,7 @@ export function toElements(model: Model, selectedId: string | null): Element[] {
       n.deleted && "deleted",
     ];
     return {
-      data: { id: n.id, label: n.label, level: n.id === model.rootId ? 3 : n.kind === "entity" ? 2 : 1 },
+      data: { id: n.id, label: n.label },
       classes: classes.filter(Boolean).join(" "),
     };
   });

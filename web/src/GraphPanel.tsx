@@ -4,6 +4,7 @@ import type { Api, Row, Summary } from "./types";
 import GraphLegend from "./GraphLegend";
 import { GRAPH_STYLE } from "./graphStyle";
 import { placeAround, type Box, type Point } from "./graphLayout";
+import { forceLayout } from "./graphForce";
 import {
   FIRST_CLAIM_PAGE,
   FIRST_ENTITY_PAGE,
@@ -58,7 +59,7 @@ function resultElements(hits: Summary[]): Element[] {
   // A record is one node even when a past revision of it also matched the search.
   const results = [...new Map(hits.map((r) => [r.id, r])).values()];
   const els: Element[] = results.map((r) => ({
-    data: { id: r.id, label: summaryLabel(r), level: 1 },
+    data: { id: r.id, label: summaryLabel(r) },
     classes: "claim",
   }));
   const byEntity = new Map<string, Set<string>>();
@@ -71,7 +72,7 @@ function resultElements(hits: Summary[]): Element[] {
   for (const [entity, members] of byEntity) {
     if (members.size < 2) continue;
     const eid = entityId(entity);
-    els.push({ data: { id: eid, label: clip(entity, 28), level: 2 }, classes: "entity" });
+    els.push({ data: { id: eid, label: clip(entity, 28) }, classes: "entity" });
     for (const m of members)
       els.push({
         data: { id: `m:${m}|${eid}`, source: m, target: eid, label: "" },
@@ -85,6 +86,28 @@ function resultElements(hits: Summary[]): Element[] {
  * Puts newly drawn nodes next to `parentId` (an expansion) or, after a refresh, next to a
  * neighbour that kept its place, without overlapping anything already on screen.
  */
+/**
+ * KG-43: lays out every drawn node with d3-force from rendered box sizes, then fits the view.
+ * `fromCurrent` starts from the positions on screen (auto tidy); otherwise from d3's fixed spiral.
+ */
+function arrange(cy: Core, fromCurrent: boolean) {
+  const nodes = cy.nodes().map((n) => ({
+    id: n.id(),
+    w: n.outerWidth(),
+    h: n.outerHeight(),
+    ...(fromCurrent ? n.position() : {}),
+  }));
+  const edges = cy.edges().map((e) => ({ source: e.source().id(), target: e.target().id() }));
+  const pos = forceLayout(nodes, edges);
+  cy.batch(() =>
+    cy.nodes().forEach((n) => {
+      const p = pos.get(n.id());
+      if (p) n.position(p);
+    }),
+  );
+  cy.fit(undefined, 30);
+}
+
 function placeFresh(cy: Core, fresh: cytoscape.NodeCollection, parentId: string | null) {
   const old = cy.nodes().difference(fresh);
   const occupied: Box[] = old.map((n) => n.boundingBox());
@@ -316,25 +339,9 @@ export default function GraphPanel({
     const parent = pending.current;
     pending.current = null;
     if (fresh.empty()) return;
-    if (!model) {
-      cy.layout({
-        name: "cose",
-        animate: false,
-        fit: true,
-        padding: 30,
-        nodeRepulsion: () => 9000,
-        idealEdgeLength: () => 90,
-      }).run();
-    } else if (before.size <= 1) {
-      cy.layout({
-        name: "concentric",
-        concentric: (n: cytoscape.NodeSingular) => Number(n.data("level") ?? 1),
-        levelWidth: () => 1,
-        minNodeSpacing: 30,
-        animate: false,
-        fit: true,
-        padding: 30,
-      }).run();
+    if (!model || before.size <= 1) {
+      // Search overview or a record's first view: whole-graph force layout.
+      arrange(cy, false);
     } else {
       placeFresh(cy, fresh, parent);
       const view = cy.extent();
@@ -447,6 +454,14 @@ export default function GraphPanel({
             title="화면에 맞춤"
           >
             맞춤
+          </button>
+          <button
+            type="button"
+            data-testid="graph-relayout"
+            onClick={() => cyRef.current && arrange(cyRef.current, true)}
+            title="현재 그래프 전체를 겹치지 않게 다시 배치 (펼친 노드의 위치도 바뀝니다)"
+          >
+            자동 정리
           </button>
           {model && focus && (
             <>
