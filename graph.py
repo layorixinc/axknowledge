@@ -5,7 +5,7 @@ import sqlite3
 import threading
 from collections import defaultdict
 from contextvars import ContextVar
-from retrieval import words, expand, candidates, rank
+from retrieval import asks_cause, words, expand, candidates, identifiers, query_words, rank
 from segments import parse as parse_segment
 import uuid
 from datetime import UTC, datetime
@@ -376,9 +376,11 @@ class Knowledge:
     def search(self, spaces, query, limit=8, relation=None):
         if len(query) > 400 or not 1 <= limit <= 50:
             raise ValueError("Expected searchable text (1..400 chars) and limit 1..50")
-        terms = list(dict.fromkeys(tokens(query)))
+        query_list = list(dict.fromkeys(query_words(query)))
+        terms = list(dict.fromkeys(t for w in query_list for t in tokens(w)))
         if not terms:
             raise ValueError("Expected searchable text (1..400 chars) and limit 1..50")
+        cause = asks_cause(query)
         hits = []
         for space in dict.fromkeys(spaces):
             intent, groups = (
@@ -389,7 +391,17 @@ class Knowledge:
             # Serialize SQLite access with refresh, not ranking or network I/O.
             name(space)
             with self.locks[space]:
-                priors, direct = candidates(self.index(space), terms, groups, intent, relation, limit)
+                idx = self.index(space)
+                # FTS5's shadow table holds one row per record; count(*) on `docs` scans the index.
+                total = idx.execute("SELECT count(*) FROM docs_docsize").fetchone()[0]
+
+                def df(word):
+                    return idx.execute(
+                        "SELECT count(*) FROM docs WHERE docs MATCH ?", ('"' + word + '"',)
+                    ).fetchone()[0]
+
+                codes = identifiers(query_list, df, total)
+                priors, direct = candidates(idx, terms, groups, intent, relation, limit, codes)
             if not priors:
                 continue
             g = self.graph(space)
@@ -413,6 +425,9 @@ class Knowledge:
                                 groups,
                                 intent,
                                 priors.get(d["id"], 0),
+                                cause,
+                                query_list,
+                                codes,
                             ),
                             d,
                         ),

@@ -13,6 +13,81 @@ def words(text):
     return re.findall(r"[가-힣]+|[a-z0-9]+|[^\W\d_a-z가-힣]+", normalize(text))
 
 
+# WO-04: query-side Korean normalization. Documents are indexed unchanged (words + bigrams), so a
+# stem such as "몸통" still meets "몸통이" in a document through its bigrams.
+ENDINGS = sorted(
+    "적으로 에서는 으로는 거리던 에서 으로 이었 였지 였던 하던 이던 에게 까지 부터 처럼 보다 하고 이랑 "
+    "던 이 가 은 는 을 를 의 에 로 와 과 도 만".split(),
+    key=len,
+    reverse=True,
+)
+# Request and question wording carries no topic; cause words become an intent instead.
+QUESTION = set("뭐 뭐였지 뭐야 뭔가 무엇 어떤 어떻게 왜 알려줘 있나 인가 대한 관련 이유 원인 때문".split())
+CAUSE_ASK = re.compile(r"이유|원인|왜|때문")
+CAUSE_TEXT = re.compile(r"원인|때문|탓|과정에서|(?:으)?로 인해")
+
+
+def stem(word):
+    if re.fullmatch(r"[가-힣]+", word):
+        for ending in ENDINGS:
+            if word.endswith(ending) and len(word) - len(ending) >= 2:
+                return word[: -len(ending)]
+    return word
+
+
+def query_words(text):
+    stems = [stem(w) for w in words(text)]
+    return [w for w in stems if w not in QUESTION] or stems
+
+
+def asks_cause(text):
+    return bool(CAUSE_ASK.search(normalize(text)))
+
+
+IDENTIFIER_SHARE = 0.02  # a Latin word in at most 2% of a space's records is a code or a name
+IDENTIFIER_FLOOR = 5
+
+
+def identifiers(query, df, total):
+    """Rare Latin/alphanumeric query words (experiment codes, product and character names)."""
+    limit = max(IDENTIFIER_FLOOR, IDENTIFIER_SHARE * total)
+    return [
+        w for w in query
+        if len(w) > 1 and re.fullmatch(r"[a-z0-9]+", w) and re.search(r"[a-z]", w) and 0 < df(w) <= limit
+    ]
+
+
+def needed(word):
+    """Index tokens a document needs to contain `word` (long Hangul words match by their bigrams)."""
+    if len(word) > 2 and "가" <= word[0] <= "힣":
+        return [word[i : i + 2] for i in range(len(word) - 1)]
+    return [word]
+
+
+def word_coverage(query, present, groups):
+    """Share of query words found literally or through an alias of their concept group."""
+
+    def satisfied(word):
+        if all(t in present for t in needed(word)):
+            return True
+        return any(
+            any(word in a for a in aliases) and any(p and all(t in present for t in p) for p in aliases)
+            for aliases in groups.values()
+        )
+
+    return sum(map(satisfied, query)) / len(query)
+
+
+PUNCTUATION = re.compile(r"[·|,()\[\]{}<>:;'\"`*_#-]")  # "/" stays: path segments are not phrases
+
+
+def phrase_hits(query, text, cap=3):
+    """Consecutive query words that also stand next to each other in `text` (at most `cap`)."""
+    flat = " ".join(PUNCTUATION.sub(" ", normalize(text)).split())
+    pairs = {(a, b) for a, b in zip(query, query[1:])}
+    return min(cap, sum(f"{a} {b}" in flat or f"{a}{b}" in flat for a, b in pairs))
+
+
 # Route cues describe related tasks; only expand those when looking for procedures.
 VOCAB = json.loads(Path(__file__).with_name("vocabulary.json").read_text())
 VOCAB["contact"] += ["발이 밀리", "미끄러짐", "발 미끄러짐", "foot slide"]
@@ -59,7 +134,7 @@ def expand(query):
     return intent, groups
 
 
-def candidates(idx, terms, groups, intent, relation, limit):
+def candidates(idx, terms, groups, intent, relation, limit, codes=()):
     def best(keys, rel):
         match = " OR ".join('"' + t + '"' for t in sorted(keys) if t)
         if not match:
@@ -99,11 +174,20 @@ def candidates(idx, terms, groups, intent, relation, limit):
     for ids, weight in [(direct, 1), (expanded, 0.72), (focused, 1)]:
         for i, cid in enumerate(ids):
             ranks[cid] = ranks.get(cid, 0) + weight / (i + 2)
-    return ranks, set(direct)
+    # Records carrying a rare code always compete, as direct evidence.
+    coded = {cid for code in codes for cid in best({code}, relation)}
+    for cid in coded:
+        ranks.setdefault(cid, 0)
+    return ranks, set(direct) | coded
 
 
-def rank(doc, present, terms, groups, intent, prior):
-    coverage = sum(t in present for t in terms) / len(terms)
+def rank(doc, present, terms, groups, intent, prior, cause=False, query=(), codes=()):
+    # Word coverage rewards records that state every asked word. A cause record rarely repeats the
+    # symptom wording, so cause questions keep the softer token coverage.
+    if query and not cause:
+        coverage = word_coverage(query, present, groups)
+    else:
+        coverage = sum(t in present for t in terms) / len(terms)
     matched = sum(
         key == doc["subject"]
         or any(p and all(t in present for t in p) for p in aliases)
@@ -124,6 +208,13 @@ def rank(doc, present, terms, groups, intent, prior):
         score += 0.55
     if doc["subject"] in groups:
         score += 0.55
+    if cause and CAUSE_TEXT.search(doc["fact"]):
+        score += 0.45
     if doc["relation"] in ("digests_directory", "archives_outputs", "summarizes_area"):
         score *= 0.65
+    # A cause question repeats the symptom; adjacency would favour records that only restate it.
+    if query and not cause:
+        score += 0.1 * phrase_hits(query, doc["subject"] + " " + doc["fact"])
+    if codes and not any(c in present for c in codes):
+        score *= 0.5
     return score

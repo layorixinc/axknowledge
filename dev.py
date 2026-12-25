@@ -96,6 +96,7 @@ def sandbox(home, command, lan=None):
                     "test_segments",
                     "test_segments_db",
                     "test_search",
+                    "test_search_rank",
                     "test_flight",
                     "test_capacity",
                     "test_incremental",

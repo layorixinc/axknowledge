@@ -165,7 +165,8 @@
   ],
   "tool:spine": [
     "Spine",
-    "spine"
+    "spine",
+    "스파인"
   ],
   "tool:h3": [
     "MiniMax H3",
@@ -495,7 +496,8 @@
     "rig",
     "rigging",
     "뼈대",
-    "스켈레톤"
+    "스켈레톤",
+    "skeleton"
   ],
   "swap": [
     "교체",
@@ -688,5 +690,19 @@
     "추적",
     "tracking",
     "트래킹"
+  ],
+  "guide": [
+    "가이드",
+    "guide",
+    "가이드라인",
+    "guideline"
+  ],
+  "technique:pose-guide": [
+    "스켈레톤 가이드",
+    "포즈 가이드",
+    "관절선",
+    "openpose",
+    "skeleton guide",
+    "pose guide"
   ]
 }
