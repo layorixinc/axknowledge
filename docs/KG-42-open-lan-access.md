@@ -1,6 +1,6 @@
 # KG-42 Knowledge LAN 개방 접근 (인증 제거, 보안은 후속 과제)
 
-상태: 기획 확정 · 에셋 완료 · 설계 확정 · 구현 완료 · 라이브 검증 완료 (개발 서버) · 운영 반영은 5절
+상태: 기획 확정 · 에셋 완료 · 설계 확정 · 구현 완료 · 라이브 검증 완료 · 운영 반영 완료 (2026-12-25, 5절)
 
 ## 1. 기획
 
@@ -105,3 +105,21 @@ LAN 안의 클라이언트(웹, OMP MCP, `kg` CLI)가 자격 없이 모든 공�
 | A9 | 통과 | LAN 개발 서버에서 개발 `kg.py`가 토큰 없이 기록(감사 actor `192.168.219.105 · ubuntu-dev · kg42-live`), 헤더 없는 raw MCP 호출 성공, Origin 포함 `/mcp`·잘못된 Origin `/api` 403. Chrome: 로그인 화면 없음, 배지 표시, 생성·수정·이력 actor `192.168.219.105 · browser · knowledge-studio`(`evidence/kg42-open.png`) |
 
 남은 관찰: 노드 하나뿐인 그래프에서 `맞춤`이 최대 배율(4)까지 확대한다(KG-41 표시 문제, 기능 영향 없음).
+
+## 5. 운영 반영 (사용자 승인 2026-12-25)
+
+KG-41(그래프 점진 확장)과 KG-42를 함께 반영했다. 두 과제가 `studio.py`·웹을 공유해 분리 배포하지 않았다.
+
+| 단계 | 결과 |
+|---|---|
+| 운영 코드 변동 확인 | `~/PROJECTS/knowledge-service`가 `upstream.sha256` 57개 파일과 일치. 수동 병합 불필요 |
+| 운영 백업·격리 복원 | `knowledge-backup.service` 수동 실행 성공: 스냅샷 `knowledge-20261225T114312157664Z`, 공간 26, Claim 17,903, 벡터 17,522, 격리 복원 검증 통과 |
+| 롤백 사본 | `~/.local/share/knowledge-backups/rollback-kg41-42-20261225T204342.tar.gz`(교체 전 코드·`web/dist`, 0600). `backup.py prune`은 `knowledge-*` 스냅샷만 정리한다 |
+| 배포 파일 | `server.py`, `studio.py`, `kg.py`, `skills/knowledge/SKILL.md`, `web/src/`, `web/package.json`, `web/tsconfig.json`, `web/test.mjs`, `test_live.py`, `test_concurrency.py`, `test_studio.py`, `test_graph_expand.py`, `seed_demo.py`. 운영 디렉터리에서 `npm run build` 후 `knowledge-service` 재시작(단일 writer) |
+| 점검 | 웹 200, 자격 없는 `/api/spaces` 26개·MCP `tools/list` 15개, Origin 포함 `/mcp`·잘못된 Origin `/api` 403, 전역 `kg space-list` 26·`kg doctor` 연결(누락 공간 없음)·`kg recall` 로컬 결과, Chrome 읽기 전용 확인(로그인 없음, 배지, `gamestudio` 그래프 노드 22) |
+| OMP | 전역 `~/.omp/agent/mcp.json`의 `knowledge` Authorization 헤더 제거(라벨 헤더 유지). 적용은 MCP reload 후 |
+
+- 운영 데이터 쓰기 점검은 하지 않았다(테스트 기록을 운영 그래프에 남기지 않기 위해). 쓰기 경로는 개발 격리 검증으로 확인했다.
+- 운영 `access.json`과 토큰 파일은 더 이상 읽지 않지만 지우지 않았다. 다른 PC의 이전 `kg`가 보내는 Authorization 헤더는 무시된다.
+- 타이머(`knowledge-incremental.timer`, `knowledge-backup.timer`)는 이전부터 중지 상태이며 그대로 두었다(WO-02).
+- 롤백: 서비스 중지 → 롤백 tar를 `~/PROJECTS/knowledge-service`에 풀기 → 서비스 시작. 데이터 형식 변경은 없다(새 기록 actor에 `principal`이 없을 뿐).

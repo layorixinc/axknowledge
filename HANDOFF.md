@@ -36,7 +36,7 @@
 ## 운영 경계 (참고용, 자동 전환하지 말 것)
 
 - 웹 `http://192.168.219.105:8742/`, MCP `/mcp`, 허용망 `192.168.219.0/24`. HTTP 평문이므로 신뢰 LAN 한정. FalkorDB `gamestudio-gt-db`는 로컬 16379. 별도 Storage `:8741/storage`의 키를 `provider.py`에서 필요할 때 읽는다. 비밀값을 출력하거나 소스에 두지 않는다.
-- 운영 `~/.local/share/knowledge-service/`: `access.json`과 자격 파일, `projects.json`, `external-spaces.json`, `vectors.sqlite`, `incremental-state.json`. `KG_DB_PORT`를 명시하면 벡터와 허용 목록은 `KG_HOME/db-<port>/`에 위치한다. 개발 환경은 빈 허용 목록으로 시작한다. 운영 데이터·키·로그·평가 캐시는 이 폴더에 포함하지 않았다.
+- 운영은 2026-12-25 KG-41·KG-42가 반영됐다(롤백 사본과 점검 결과는 `docs/KG-42-open-lan-access.md` 5절). 운영 `~/.local/share/knowledge-service/`: `access.json`과 자격 파일(KG-42 이후 Knowledge는 읽지 않음), `projects.json`, `external-spaces.json`, `vectors.sqlite`, `incremental-state.json`. `KG_DB_PORT`를 명시하면 벡터와 허용 목록은 `KG_HOME/db-<port>/`에 위치한다. 개발 환경은 빈 허용 목록으로 시작한다. 운영 데이터·키·로그·평가 캐시는 이 폴더에 포함하지 않았다.
 - `systemctl --user is-active knowledge-service knowledge-backup.timer knowledge-incremental.timer`로 상태만 확인 가능. 매시 증분 이관(최대 5분 지연), 매일 04:30 백업(최대 15분 지연), 최근 7개 `~/.local/share/knowledge-backups/`. 백업 대상은 지식 그래프와 벡터뿐이다. 토큰·접근 설정·Storage·증분 상태의 백업은 별도다.
 - `~/.local/bin/kg`, 사용자 systemd 유닛 링크, 복사본의 서비스 파일 및 `kg.py`·`incremental.py` 첫 줄은 기존 `knowledge-service`를 가리킨다. 이 파일들은 배포 기준 원본으로 보존했다. 개발본에서는 항상 `.venv/bin/python`을 명시하고 `dev.py`로 격리한다. `server.py`를 그대로 실행하면 운영 기본값이 사용된다.
 - 향후 배포 요청 시에만: 원본 변경분과 개발본의 차이를 각각 기준 해시와 비교 → 수동 병합 → 격리 검증 → 운영 백업과 격리 복구 확인 → 기존 운영 코드·dist 롤백 사본 확보 → 단일 writer 유지하며 승인 범위만 배포 → `kg doctor`, HTTP, 검색, 타이머 확인. 단순 재시작만으로 이 개발본이 배포되지는 않는다. 경로 자체를 바꿀 때에는 링크·실행기·가상환경·스킬/확장 경로까지 별도 전환 계획이 필요하다.
