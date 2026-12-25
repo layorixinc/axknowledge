@@ -298,7 +298,8 @@ export default function GraphPanel({
       style: STYLE,
       minZoom: 0.15,
       maxZoom: 4,
-      wheelSensitivity: 0.3,
+      // About 10% zoom per mouse-wheel notch in Chrome (0.3 was about 1.4%).
+      wheelSensitivity: 2,
     });
     cy.on("tap", "node.row", (evt) => {
       const id = evt.target.id() as string;

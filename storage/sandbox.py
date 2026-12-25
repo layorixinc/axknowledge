@@ -3,8 +3,11 @@
 import argparse
 import asyncio
 import hmac
+import ipaddress
 import secrets
+import signal
 import socket
+import sys
 import tempfile
 from pathlib import Path
 
@@ -17,14 +20,14 @@ from dev import HOST, IMAGE
 from .storage_mcp import register
 
 
-def application(db, token):
+def application(db, token, host=HOST, network=ipaddress.ip_network(HOST)):
     auth = b"Bearer " + token.encode()
     server = register(db)
     app = server.streamable_http_app(
         streamable_http_path="/storage",
         stateless_http=True,
         json_response=True,
-        host=HOST,
+        host=host,
         max_request_body_size=2 * 1024 * 1024,
     )
 
@@ -34,7 +37,7 @@ def application(db, token):
         headers = dict(scope["headers"])
         if (
             scope["path"] != "/storage"
-            or scope["client"][0] != HOST
+            or ipaddress.ip_address(scope["client"][0]) not in network
             or b"origin" in headers
         ):
             return await Response(status_code=403)(scope, receive, send)
@@ -45,13 +48,15 @@ def application(db, token):
     return guarded
 
 
-async def main(verify):
+async def main(verify, lan=None):
+    host = str(lan.ip) if lan else HOST
+    network = lan.network if lan else ipaddress.ip_network(HOST)
     with (
         socket.socket() as sock,
         tempfile.TemporaryDirectory(prefix="storage-local-") as tmp,
     ):
-        sock.bind((HOST, 0 if verify else 18741))
-        url = f"http://{HOST}:{sock.getsockname()[1]}/storage"
+        sock.bind((host, 0 if verify else 18741))
+        url = f"http://{host}:{sock.getsockname()[1]}/storage"
         token = secrets.token_hex(32)
         path = Path(tmp) / "storage-token"
         path.touch(mode=0o600)
@@ -61,8 +66,8 @@ async def main(verify):
                 raise RuntimeError("Refusing production port")
             async with Redis(host=HOST, port=port, socket_timeout=5) as db:
                 config = uvicorn.Config(
-                    application(db, token),
-                    host=HOST,
+                    application(db, token, host, network),
+                    host=host,
                     port=sock.getsockname()[1],
                     proxy_headers=False,
                     access_log=False,
@@ -91,7 +96,18 @@ async def main(verify):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["verify", "serve"])
+    parser.add_argument(
+        "--lan",
+        type=ipaddress.ip_interface,
+        metavar="ADDRESS/PREFIX",
+        help="serve only: bind to this LAN address and admit its network, e.g. 192.168.219.105/24",
+    )
+    args = parser.parse_args()
+    if args.lan and args.command != "serve":
+        parser.error("--lan is only for serve")
+    # Exit through finally blocks so the disposable database container is removed.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
-        asyncio.run(main(parser.parse_args().command == "verify"))
+        asyncio.run(main(args.command == "verify", args.lan))
     except KeyboardInterrupt:
         pass

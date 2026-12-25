@@ -13,6 +13,17 @@ FalkorDB 기반 프로젝트 지식 서비스, MCP/CLI와 React 그래프 관리
 
 로컬 MCP는 `http://127.0.0.1:18741/storage`이다. 아래 Knowledge 웹 서버와 테스트는 Storage를 자동 실행하지 않는다.
 
+### 개발 서버를 LAN에 공개
+
+`serve`에만 `--lan 주소/프리픽스`를 붙인다. 그 주소에 바인딩하고 해당 네트워크의 클라이언트만 허용한다. DB 컨테이너는 계속 루프백에만 열린다. `verify`는 항상 루프백이다.
+
+```bash
+.venv/bin/python dev.py serve --lan 192.168.219.105/24              # http://192.168.219.105:18743/
+.venv/bin/python -m storage.sandbox serve --lan 192.168.219.105/24  # http://192.168.219.105:18741/storage
+```
+
+HTTP 평문이고 임시 토큰은 매 실행마다 새로 생성된다. 신뢰 LAN에서만 사용한다. 웹은 Origin 검사 때문에 출력된 주소 그대로 접속해야 한다.
+
 ## 이 PC에서 시작
 
 ```bash
@@ -20,7 +31,7 @@ cd ~/PROJECTS/knowledgestudio
 .venv/bin/python dev.py serve
 ```
 
-`http://127.0.0.1:18743/`을 연다. 콘솔의 `temporary token file` 경로를 로컬에서 열어 값을 로그인 입력란에 붙인다. 같은 디렉터리의 `studio-reader`는 읽기 전용이다. 값을 대화나 화면 캡처에 남기지 않는다. `gamestudio`에서 `보행`을 검색하고 관계 노드, 편집 및 변경 기록을 확인한다. `project:demo`는 비어 있다. **Ctrl+C로 종료하면 개발 데이터·토큰·컨테이너가 사라진다.** 코드 변경 후에는 종료하고 다시 시작한다. 운영 주소와 다르며 다른 PC에 노출하지 않는다.
+`http://127.0.0.1:18743/`을 연다. 콘솔의 `temporary token file` 경로를 로컬에서 열어 값을 로그인 입력란에 붙인다. 같은 디렉터리의 `studio-reader`는 읽기 전용이다. 값을 대화나 화면 캡처에 남기지 않는다. `gamestudio`에서 `보행`을 검색하고 관계 노드, 편집 및 변경 기록을 확인한다. `project:demo`는 비어 있다. **Ctrl+C로 종료하면 개발 데이터·토큰·컨테이너가 사라진다.** 코드 변경 후에는 종료하고 다시 시작한다. 운영 주소와 다르며 기본값은 이 PC에서만 접속된다. 다른 PC에서 접속하려면 위 `--lan`을 사용한다.
 
 ## 새 환경 준비
 

@@ -15,7 +15,7 @@ uv pip sync --python .venv/bin/python requirements.txt
 ```
 
 - `verify`: 루프백 랜덤 포트에서 실제 Streamable HTTP MCP와 임시 Redis/FalkorDB를 띄운다. 인증 실패, Origin, 8개 도구, 한글 JSON, 1 MiB 바이너리, 초과·잘못된 입력, 비밀 경계, 페이지, 동시 신규 작성, 합성 데이터 DUMP/RESTORE를 검증한다. `python -O` 금지. 루트 `dev.py verify`와는 독립이다.
-- `serve`: `http://127.0.0.1:18741/storage`. 출력된 임시 파일을 로컬 클라이언트에서만 읽어 `Authorization: Bearer <파일 값>`으로 전달한다. 키를 CLI 인자·채팅·URL·로그에 복사하지 않는다. 브라우저 Origin 요청은 거부한다. 종료는 Ctrl+C. 토큰과 DB는 매번 새로 생성되며 종료 시 폐기된다. 실키를 넣지 않는다.
+- `serve`: `http://127.0.0.1:18741/storage`. `--lan 192.168.219.105/24`를 주면 그 주소에 바인딩하고 해당 네트워크만 허용한다(DB는 루프백 유지). 출력된 임시 파일을 로컬 클라이언트에서만 읽어 `Authorization: Bearer <파일 값>`으로 전달한다. 키를 CLI 인자·채팅·URL·로그에 복사하지 않는다. 브라우저 Origin 요청은 거부한다. 종료는 Ctrl+C. 토큰과 DB는 매번 새로 생성되며 종료 시 폐기된다. 실키를 넣지 않는다.
 - `dev.IMAGE`에 고정한 Docker 이미지를 `backup.ephemeral()`로 새로 실행한다. 호스트 디렉터리 마운트나 운영 DB 접속 없음. 기존 Knowledge의 `provider.py` 주소·경로를 자동으로 바꾸지 않는다. 개발 검색에는 외부 허용 공간을 만들지 않는다.
 
 ## 출처와 실행 경계
