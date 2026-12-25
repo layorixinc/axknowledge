@@ -76,6 +76,7 @@ class Mentions(unittest.TestCase):
 
     def test_sentences_split_on_ends_lines_and_middots(self):
         self.assertEqual(sentences("가. 나\n다 · 라? 마"), ["가.", "나", "다", "라?", "마"])
+        self.assertEqual(sentences("- 첫 항목.\n* 둘째\n-\nA-BF 유지"), ["첫 항목.", "둘째", "-", "A-BF 유지"])
 
     def test_kind_and_basis(self):
         self.assertEqual(kind("O·P의 최소화 과정에서 벨트가 찌그러졌다."), "Explains")

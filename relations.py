@@ -30,7 +30,8 @@ def label(subject):
 
 
 def sentences(text):
-    return [s.strip() for s in SPLIT.split(text) if s.strip()]
+    # Markdown list markers carry no meaning in evidence.
+    return [s for s in (re.sub(r"^[-*•]\s+", "", s.strip()) for s in SPLIT.split(text)) if s]
 
 
 def mentions(sentence, code):
