@@ -54,7 +54,9 @@ function errorText(err: unknown): string {
 }
 
 /** Search-result overview: results plus subjects/targets shared by two or more of them. */
-function resultElements(results: Summary[]): Element[] {
+function resultElements(hits: Summary[]): Element[] {
+  // A record is one node even when a past revision of it also matched the search.
+  const results = [...new Map(hits.map((r) => [r.id, r])).values()];
   const els: Element[] = results.map((r) => ({
     data: { id: r.id, label: summaryLabel(r), level: 1 },
     classes: "claim",

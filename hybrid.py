@@ -51,18 +51,20 @@ class Engine:
             0,
         )
 
-    async def search(self, spaces, query, limit, relation, mode):
+    async def search(self, spaces, query, limit, relation, mode, revisions="current"):
         spaces = tuple(dict.fromkeys(spaces))
         if not 1 <= limit <= 50 or not 1 <= len(query) <= 400:
             raise ValueError("limit 1..50, query 1..400")
         if mode not in ("auto", "local", "hybrid"):
             raise ValueError("Use auto, local or hybrid")
+        if revisions not in ("current", "all"):
+            raise ValueError("revisions must be current or all")
         self.metrics["searches"] += 1
         epoch = self.sync.generation
         if epoch != self.cache_epoch:
             self.cache.clear()
             self.cache_epoch = epoch
-        key = (spaces, query, limit, relation, mode)
+        key = (spaces, query, limit, relation, mode, revisions)
         cached = self.cache.get(key)
         if cached and cached[0] > time.monotonic():
             self.cache.move_to_end(key)
@@ -90,16 +92,18 @@ class Engine:
             self.metrics["failures"] += 1
 
     async def _run(self, epoch, key):
-        spaces, query, limit, relation, mode = key
+        spaces, query, limit, relation, mode, revisions = key
         allowed = self.sync.spaces.issuperset(spaces)
+        # Past versions have no vectors; searching them stays local.
         online = (
             allowed
             and mode != "local"
+            and revisions == "current"
             and redact(query) == query
             and sanitize(query) == " ".join(query.split())
         )
         n = max(8, limit) if online else limit
-        local = await asyncio.to_thread(self.store.search, spaces, query, n, relation)
+        local = await asyncio.to_thread(self.store.search, spaces, query, n, relation, revisions)
         result = dict(
             result=local[:limit], mode="local", evidence="unjudged", cached=False
         )
@@ -120,12 +124,15 @@ class Engine:
                 self.metrics["unavailable"] += 1
                 result["reason"] = "provider_unavailable"
         elif mode != "local":
-            result["reason"] = "space_policy" if not allowed else "sensitive_query"
+            result["reason"] = (
+                "past_revisions_local" if revisions != "current"
+                else "space_policy" if not allowed else "sensitive_query"
+            )
         if epoch != self.sync.generation:
             self.metrics["index_changed"] += 1
             return dict(
                 result=await asyncio.to_thread(
-                    self.store.search, spaces, query, limit, relation
+                    self.store.search, spaces, query, limit, relation, revisions
                 ),
                 mode="local",
                 reason="index_changed",

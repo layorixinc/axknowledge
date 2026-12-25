@@ -89,14 +89,19 @@ class Studio:
         return await asyncio.to_thread(self.listing, space, deleted, offset)
 
     async def search(
-        self, space: str, query: str, mode: Literal["local", "auto", "hybrid"] = "local"
+        self,
+        space: str,
+        query: str,
+        mode: Literal["local", "auto", "hybrid"] = "local",
+        relation: str | None = None,
+        limit: int = 50,
+        revisions: Literal["current", "all"] = "current",
     ):
-        data = await self.engine.search([space], query, 50, None, mode)
+        data = await self.engine.search([space], query, limit, relation or None, mode, revisions)
+        keys = ("id", "revision", "subject", "relation", "target", "score", "matched", "unmatched",
+                "superseded", "current_revision")
         return dict(
-            result=[
-                {k: r[k] for k in ("id", "revision", "subject", "relation", "target")}
-                for r in data["result"]
-            ],
+            result=[{k: r[k] for k in keys if k in r} for r in data["result"]],
             mode=data["mode"],
             reason=data.get("reason"),
         )

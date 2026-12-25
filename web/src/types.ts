@@ -20,7 +20,16 @@ export type Row = {
 export type Summary = Pick<
   Row,
   "id" | "subject" | "relation" | "target" | "revision"
->;
+> & {
+  /** Search only: local ranking score, comparable within one search. */
+  score?: number;
+  /** Search only: asked words the record contains / lacks. */
+  matched?: string[];
+  unmatched?: string[];
+  /** Search with past revisions: this hit is an older version of a live record. */
+  superseded?: boolean;
+  current_revision?: number;
+};
 export type Api = <T>(
   method: string,
   args?: Record<string, unknown>,

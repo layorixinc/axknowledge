@@ -113,11 +113,15 @@ function Workspace({
     [notice, notify] = useState("");
   const [page, show] = useState<Page>({ result: [] }),
     [query, type] = useState(""),
+    [relationInput, typeRelation] = useState(""),
     [view, setView] = useState({
       query: "",
       offset: 0,
       deleted: false,
       mode: "local",
+      relation: "",
+      limit: 50,
+      revisions: "current",
     });
   const [row, open] = useState<Row | null>(null),
     [root, setRoot] = useState<Summary | null>(null),
@@ -178,10 +182,12 @@ function Workspace({
     let active = true;
     load(true);
     fail("");
-    const { query, deleted, offset, mode } = view;
+    const { query, deleted, offset, mode, relation, limit, revisions } = view;
     api<Page>(
       query ? "search" : "browse",
-      query ? { query, mode } : { deleted, offset },
+      query
+        ? { query, mode, limit, revisions, ...(relation ? { relation } : {}) }
+        : { deleted, offset },
     )
       .then((p) => {
         if (active) show(p);
@@ -273,6 +279,7 @@ function Workspace({
                 setView({
                   ...view,
                   query: query.trim(),
+                  relation: relationInput.trim(),
                   offset: 0,
                   deleted: false,
                 });
@@ -296,6 +303,42 @@ function Workspace({
                 <option value="auto">자동 판정 · 외부 API</option>
               </select>
               <button type="submit">검색</button>
+              <details className="search-options">
+                <summary>검색 옵션</summary>
+                <label>
+                  관계
+                  <input
+                    aria-label="관계 필터"
+                    placeholder="예: Decision (비우면 전체)"
+                    value={relationInput}
+                    maxLength={100}
+                    onChange={(e) => typeRelation(e.target.value)}
+                  />
+                </label>
+                <label>
+                  결과 수
+                  <select
+                    aria-label="결과 수"
+                    value={view.limit}
+                    onChange={(e) => setView({ ...view, limit: Number(e.target.value) })}
+                  >
+                    <option value={10}>10</option>
+                    <option value={25}>25</option>
+                    <option value={50}>50</option>
+                  </select>
+                </label>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    aria-label="이전 버전 포함"
+                    checked={view.revisions === "all"}
+                    onChange={(e) =>
+                      setView({ ...view, revisions: e.target.checked ? "all" : "current" })
+                    }
+                  />
+                  이전 버전 포함 <small>(로컬 검색)</small>
+                </label>
+              </details>
             </form>
             <div className="tabs">
               <button
@@ -313,6 +356,8 @@ function Workspace({
               <small>
                 ‘{view.query}’ 상위 {page.result.length}건{" "}
                 {page.mode === "local" ? "· 로컬" : ""}
+                {view.relation ? ` · 관계 ${view.relation}` : ""}
+                {view.revisions === "all" ? " · 이전 버전 포함" : ""}
               </small>
             )}
             {loading && <small>불러오는 중…</small>}
@@ -324,9 +369,9 @@ function Workspace({
             {!loading && !page.result.length && <p>표시할 지식이 없습니다.</p>}
             {page.result.map((s) => (
               <button
-                className="result"
-                aria-current={s.id === row?.id}
-                key={s.id}
+                className={"result" + (s.superseded ? " past" : "")}
+                aria-current={s.id === row?.id && !s.superseded}
+                key={`${s.id}@${s.revision}`}
                 onClick={() => select(s.id, false, true)}
                 title={`${s.subject} → ${s.target}`}
               >
@@ -334,6 +379,22 @@ function Workspace({
                 <span>
                   {s.relation} → {s.target}
                 </span>
+                {s.score !== undefined && (
+                  <span className="match" data-testid="match">
+                    <em className="score" title="이 검색 안에서만 비교할 수 있는 로컬 순위 점수">
+                      {s.score.toFixed(2)}
+                    </em>
+                    {s.superseded && (
+                      <em className="past-badge">
+                        이전 r{s.revision} · 현재 r{s.current_revision}
+                      </em>
+                    )}
+                    {!!s.matched?.length && <>일치 {s.matched.join(", ")}</>}
+                    {!!s.unmatched?.length && (
+                      <i> · 없음 {s.unmatched.join(", ")}</i>
+                    )}
+                  </span>
+                )}
               </button>
             ))}
           </div>

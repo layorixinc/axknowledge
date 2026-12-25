@@ -110,9 +110,22 @@ try {
   await r.press("#query", "Enter");
   await r.locator(".result").filter({ hasText: "Example" }).first().click();
   await r.waitForSelector("canvas");
+  // WO-09: every search result shows its score and matched words.
+  assert.match(await r.getByTestId("match").first().innerText(), /^\d+\.\d\d/);
+  // Options: relation filter and past revisions (the record now reads "편집 전"; r2 said "새 본문").
+  assert.equal((await rpc("search", { query: "Example", relation: "NoSuch" })).result.length, 0);
+  const past = (await rpc("search", { query: "새 본문", revisions: "all" })).result.find(
+    (x) => x.id === id && x.superseded,
+  );
+  assert.deepEqual([past.revision, past.current_revision], [2, 4]);
+  await r.locator(".search-options summary").click();
+  await r.getByLabel("이전 버전 포함").check();
+  await r.fill("#query", "새 본문");
+  await r.press("#query", "Enter");
+  await r.locator(".result.past").filter({ hasText: "이전 r2 · 현재 r4" }).first().waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    "PASS origin, open access, paging, graph, live updates, conflict, draft, links, history, delete, restore, search",
+    "PASS origin, open access, paging, graph, live updates, conflict, draft, links, history, delete, restore, search, scores, search options",
   );
 } finally {
   await b.close();

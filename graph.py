@@ -110,6 +110,7 @@ class Knowledge:
         )
         self.locks = defaultdict(threading.RLock)
         self.indexes = {}
+        self.pasts = {}
 
     def spaces(self):
         return sorted(
@@ -153,6 +154,10 @@ class Knowledge:
             idx.execute("INSERT INTO files VALUES(?,?)", (cid, file))
 
     def refresh(self, space, rows):
+        # Any change can turn a current version into a past one; rebuild that index lazily.
+        past = self.pasts.pop(space, None)
+        if past:
+            past[0].close()
         idx = self.indexes.get(space)
         if idx is None:
             return
@@ -374,6 +379,26 @@ class Knowledge:
         result["candidates"] = suggest(row, siblings, linked, limit)
         return result
 
+    def past_index(self, space):
+        """WO-09: search index of past (superseded, not deleted) versions of live records, built on
+        first use and dropped on any change. Keys are "<id>@<revision>"."""
+        if space not in self.pasts:
+            idx = sqlite3.connect(":memory:", check_same_thread=False)
+            idx.execute(
+                "CREATE VIRTUAL TABLE docs USING fts5(id UNINDEXED,rel UNINDEXED,title,body,source)"
+            )
+            rows = {}
+            for cid, rev, at, body, current in self.graph(space).ro_query(
+                """MATCH (c:Claim)-[:HAS]->(cur:Version), (c)-[:HAS]->(v:Version)
+                WHERE cur.rev=c.rev AND NOT cur.deleted AND v.rev<c.rev AND NOT v.deleted
+                RETURN c.id,v.rev,v.at,v.body,c.rev"""
+            ).result_set:
+                key = f"{cid}@{rev}"
+                rows[key] = (cid, rev, at, body, current)
+                idx.execute("INSERT INTO docs VALUES(?,?,?,?,?)", self.entry(key, json.loads(body)))
+            self.pasts[space] = (idx, rows)
+        return self.pasts[space]
+
     def index(self, space):
         if space not in self.indexes:
             idx = sqlite3.connect(":memory:", check_same_thread=False)
@@ -413,9 +438,11 @@ class Knowledge:
             scores[dst] = scores.get(dst, 0) + weight / (1 + seeds.index(src))
         return dict(sorted(scores.items(), key=lambda pair: (-pair[1], pair[0]))[:24])
 
-    def search(self, spaces, query, limit=8, relation=None):
+    def search(self, spaces, query, limit=8, relation=None, revisions="current"):
         if len(query) > 400 or not 1 <= limit <= 50:
             raise ValueError("Expected searchable text (1..400 chars) and limit 1..50")
+        if revisions not in ("current", "all"):
+            raise ValueError("revisions must be current or all")
         query_list = list(dict.fromkeys(query_words(query)))
         terms = list(dict.fromkeys(t for w in query_list for t in tokens(w)))
         if not terms:
@@ -442,6 +469,21 @@ class Knowledge:
 
                 codes = identifiers(query_list, df, total)
                 priors, direct = candidates(idx, terms, groups, intent, relation, limit, codes)
+                if revisions == "all":
+                    pidx, past = self.past_index(space)
+                    old, _ = candidates(pidx, terms, groups, intent, relation, limit, codes)
+                    old = {key: (prior, past[key]) for key, prior in old.items()}
+            if revisions == "all":
+                for key, (prior, (cid, rev, at, body, current)) in old.items():
+                    d = unpack(space, (cid, rev, False, at, body))
+                    present = set(tokens(" ".join(d[k] for k in FIELDS)))
+                    d["matched"] = matched_words(query_list, present, groups)
+                    d["unmatched"] = [w for w in query_list if w not in d["matched"]]
+                    d.update(superseded=True, current_revision=current)
+                    # A current version that matches as well ranks ahead of its past text.
+                    score = 0.9 * rank(d, present, terms, groups, intent, prior, cause, query_list, codes)
+                    d["score"] = round(score, 3)
+                    hits.append((score, d))
             if not priors:
                 continue
             g = self.graph(space)

@@ -37,7 +37,7 @@ class FakeStore:
         self.fail = None
         self.threads = set()
 
-    def search(self, spaces, query, limit=8, relation=None):
+    def search(self, spaces, query, limit=8, relation=None, revisions="current"):
         self.threads.add(threading.get_ident())
         with self.lock:
             self.calls.append((spaces, query, limit, relation))
