@@ -352,6 +352,11 @@ function Workspace({
               </button>
               <button onClick={() => reset()}>전체 선택 해제</button>
             </div>
+            {!view.query && (
+              <small data-testid="list-hint">
+                {view.deleted ? "삭제된 지식" : "최근 변경 순"} · 점수는 검색 결과에 표시됩니다
+              </small>
+            )}
             {view.query && (
               <small>
                 ‘{view.query}’ 상위 {page.result.length}건{" "}
@@ -376,7 +381,6 @@ function Workspace({
                 title={`${s.subject} → ${s.target}`}
               >
                 <span className="result-head">
-                  <b>{s.subject}</b>
                   {s.score !== undefined && (
                     <em
                       className="score"
@@ -386,6 +390,7 @@ function Workspace({
                       {s.score.toFixed(2)}
                     </em>
                   )}
+                  <b>{s.subject}</b>
                 </span>
                 <span>
                   {s.relation} → {s.target}

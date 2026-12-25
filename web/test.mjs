@@ -129,8 +129,10 @@ try {
   assert.equal(await overlaps(r), 0);
   await r.locator(".result").filter({ hasText: "Example" }).first().click();
   await r.waitForSelector("canvas");
-  // WO-09: every search result shows its score as a pill in the title line, and matched words.
-  assert.match(await r.locator(".result .result-head").first().getByTestId("score").innerText(), /^\d+\.\d\d$/);
+  // WO-09: every search result starts its title line with the score pill, then matched words below.
+  const head = r.locator(".result .result-head").first();
+  assert.match(await head.locator(":scope > :first-child").innerText(), /^\d+\.\d\d$/);
+  assert.equal(await head.locator(":scope > :first-child").getAttribute("data-testid"), "score");
   assert.match(await r.getByTestId("match").first().innerText(), /일치/);
   // Options: relation filter and past revisions (the record now reads "편집 전"; r2 said "새 본문").
   assert.equal((await rpc("search", { query: "Example", relation: "NoSuch" })).result.length, 0);
