@@ -72,21 +72,9 @@ def sandbox(home, command, lan=None):
         else:
             raise RuntimeError("Sandbox database startup timed out")
         if command == "serve":
-            store = knowledge(dbport)
-            store.create("gamestudio")
-            store.create("project:demo")
-            rows = [
-                store.write(
-                    "gamestudio",
-                    dict(subject=s, relation=r, target=t, fact=f, source="local:demo"),
-                )
-                for s, r, t, f in [
-                    ("보행", "검증", "접지", "발이 지면에서 미끄러지는지 확인한다."),
-                    ("보행", "사용", "루프", "첫 자세와 마지막 자세를 비교한다."),
-                    ("접지", "측정", "오차", "테스트용 측정 기준이다."),
-                ]
-            ]
-            store.link("gamestudio", rows[0]["id"], "참조", rows[1]["id"])
+            from seed_demo import seed
+
+            seed(knowledge(dbport))
         proc = subprocess.Popen([sys.executable, "-B", "server.py"])
         try:
             for _ in range(150):
