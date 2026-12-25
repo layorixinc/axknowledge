@@ -32,7 +32,6 @@ const EMPTY: Fields = {
 export interface EditorPanelProps {
   api: Api;
   row: Row | null;
-  writable: boolean;
   onSelect: (id: string) => void;
   onChanged: (id: string) => void;
   epoch: number;
@@ -81,7 +80,6 @@ const OPERATION_LABEL: Record<string, string> = {
 export default function EditorPanel({
   api,
   row,
-  writable,
   onSelect,
   onChanged,
   epoch,
@@ -104,7 +102,7 @@ export default function EditorPanel({
 
   const dirty = !sameFields(draft, baseline);
   const deleted = row?.deleted ?? false;
-  const editable = writable && !deleted && !busy;
+  const editable = !deleted && !busy;
   const missing = FIELDS.filter(({ name }) => draft[name].trim() === "");
 
   // Report dirty state to the parent.
@@ -282,7 +280,7 @@ export default function EditorPanel({
   };
 
   const remove = () => {
-    if (!row || !writable || deleted) return;
+    if (!row || deleted) return;
     const extra = dirty ? "\n저장하지 않은 초안도 사라집니다." : "";
     if (
       !window.confirm(
@@ -301,7 +299,7 @@ export default function EditorPanel({
   };
 
   const restore = (version: Row) => {
-    if (!row || !writable) return;
+    if (!row) return;
     const extra = dirty ? "\n저장하지 않은 초안은 사라집니다." : "";
     if (!window.confirm(`r${version.revision} 버전으로 복원할까요?${extra}`))
       return;
@@ -348,11 +346,6 @@ export default function EditorPanel({
       </header>
 
       <div className="ep-body">
-        {!writable && (
-          <p className="ep-note" role="note">
-            읽기 전용 권한입니다. 내용을 변경할 수 없습니다.
-          </p>
-        )}
         {deleted && (
           <p className="ep-alert ep-alert-warn" role="status">
             삭제된 항목입니다. 기록에서 이전 버전을 복원할 수 있습니다.
@@ -430,7 +423,7 @@ export default function EditorPanel({
               <button type="button" onClick={reload} disabled={busy}>
                 서버 버전 불러오기
               </button>
-              {writable && !remote.deleted && (
+              {!remote.deleted && (
                 <button
                   type="button"
                   className="primary"
@@ -466,7 +459,7 @@ export default function EditorPanel({
               value: draft[name],
               required: true,
               disabled: !editable,
-              readOnly: !writable || deleted,
+              readOnly: deleted,
               "aria-invalid": invalid || undefined,
               "aria-describedby": invalid ? `${id}-err` : undefined,
               onChange: (
@@ -495,7 +488,7 @@ export default function EditorPanel({
             );
           })}
 
-          {writable && !deleted && (
+          {!deleted && (
             <div className="ep-actions">
               <button
                 type="submit"
@@ -609,7 +602,7 @@ export default function EditorPanel({
                             >
                               {open ? "닫기" : "보기"}
                             </button>
-                            {writable && !current && !h.deleted && (
+                            {!current && !h.deleted && (
                               <button
                                 type="button"
                                 data-testid={`restore-${h.revision}`}
@@ -629,7 +622,7 @@ export default function EditorPanel({
                                   <dd>{h[name] || "—"}</dd>
                                 </div>
                               ))}
-                              {writable && !deleted && !h.deleted && (
+                              {!deleted && !h.deleted && (
                                 <div className="ep-actions">
                                   <button
                                     type="button"

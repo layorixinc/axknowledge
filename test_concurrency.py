@@ -5,7 +5,6 @@ import os
 import secrets
 import statistics
 import time
-from pathlib import Path
 
 import httpx2 as httpx
 
@@ -15,8 +14,6 @@ URL = os.environ["KG_TEST_URL"]
 assert URL.startswith("http://127.0.0.1:")
 PORT = int(os.environ["KG_DB_PORT"])
 assert PORT != 16379 and PORT >= 1024, "KG_DB_PORT must be an explicit disposable port"
-HOME = Path(os.getenv("KG_HOME", Path.home() / ".local/share/knowledge-service"))
-TOKEN = (HOME / "token").read_text().strip()
 SPACE = "project:load"
 LEVELS = (1, 5, 10, 20, 50)
 RUN = "r" + secrets.token_hex(4)
@@ -33,7 +30,6 @@ class Client:
             trust_env=False,
             timeout=60,
             headers={
-                "Authorization": "Bearer " + TOKEN,
                 "Accept": "application/json, text/event-stream",
                 "Content-Type": "application/json",
                 "X-KG-Client": "load",
@@ -123,7 +119,7 @@ async def cas(clients, n):
     assert [h["revision"] for h in history] == [2, 1]
     actor = history[0]["actor"]
     assert actor["client"] == "load" and actor["agent"] == winners[0].agent, actor
-    assert actor["principal"] and actor["ip"] == "127.0.0.1", actor
+    assert "principal" not in actor and actor["ip"] == "127.0.0.1", actor
     operation = history[0].get("operation", actor.get("operation"))
     assert operation, history[0]
 

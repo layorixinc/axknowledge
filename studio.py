@@ -59,8 +59,8 @@ def summary(row):
 
 
 class Studio:
-    def __init__(self, store, engine, allowed, tools):
-        self.store, self.engine, self.allowed = store, engine, allowed
+    def __init__(self, store, engine, tools):
+        self.store, self.engine = store, engine
         self.feeds = defaultdict(Feed)
         self.listeners = Admission(128, 0)
         self.tools = {
@@ -200,26 +200,13 @@ class Studio:
                 return await reply("Invalid request", 400)
             if method == "spaces":
                 result = [
-                    dict(
-                        name=s,
-                        writable=self.allowed(s, True),
-                        cursor=self.feeds[s].cursor,
-                    )
+                    dict(name=s, cursor=self.feeds[s].cursor)
                     for s in sorted(await asyncio.to_thread(self.store.spaces))
-                    if self.allowed(s)
                 ]
             else:
                 space = args.get("space")
-                write = method in {
-                    "write",
-                    "update",
-                    "delete",
-                    "restore",
-                    "link",
-                    "unlink",
-                }
-                if not isinstance(space, str) or not self.allowed(space, write):
-                    return await reply("접근 권한이 없습니다.", 403)
+                if not isinstance(space, str):
+                    return await reply("공간을 지정하세요.", 400)
                 if method == "changes":
                     if space not in self.feeds:
                         return await reply("공간 목록을 갱신하세요.", 409)

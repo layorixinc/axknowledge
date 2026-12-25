@@ -2,7 +2,6 @@
 
 import asyncio
 import os
-from pathlib import Path
 
 import httpx2 as httpx
 from mcp import ClientSession
@@ -10,12 +9,11 @@ from mcp.client.streamable_http import streamable_http_client
 
 URL = os.environ["KG_TEST_URL"]
 assert URL.startswith("http://127.0.0.1:")
-HOME = Path.home() / ".local/share/knowledge-service"
 
 
-async def exercise(token, fn):
-    headers = {"Authorization": "Bearer " + (HOME / token).read_text().strip()}
-    headers.update({"X-KG-Client": "test-pc", "X-KG-Agent": "test-agent"})
+async def exercise(fn, **extra):
+    """KG-42: no credentials; any Authorization header is ignored."""
+    headers = {"X-KG-Client": "test-pc", "X-KG-Agent": "test-agent", **extra}
     async with httpx.AsyncClient(
         headers=headers, trust_env=False, base_url=URL
     ) as client:
@@ -114,7 +112,7 @@ async def lifecycle(call):
     ]
     revisions = await call("knowledge_history", **key)
     assert [r["operation"] for r in revisions] == ["restore", "delete", "update", "write"]
-    assert revisions[0]["actor"] == dict(client="test-pc", agent="test-agent", principal="token", ip="127.0.0.1")
+    assert revisions[0]["actor"] == dict(client="test-pc", agent="test-agent", ip="127.0.0.1")
     audit = await call("knowledge_audit", space="gamestudio")
     own = [e for e in audit if e["id"] == a["id"]]
     assert [e["operation"] for e in own] == ["restore", "delete", "update", "unlink", "link", "write"]
@@ -158,29 +156,27 @@ async def decisions(call):
     assert (await record())["status"] == "deleted"
 
 
-async def restricted(call):
-    assert await call("space_list") == ["gamestudio"]
-    await call("space_create", space="gamestudio", fail=True)
-    await call("knowledge_audit", space="personal", fail=True)
-    await call("knowledge_metrics", fail=True)
+async def open_access(call):
+    assert {"gamestudio", "personal", "project:alpha"} <= set(await call("space_list"))
+    await call("space_create", space="gamestudio")
+    row = dict(subject="개방", relation="검증", target="LAN", fact="자격 없이 기록", source="test:kg42")
+    for space in ["personal", "project:alpha", "gamestudio"]:
+        assert (await call("knowledge_write", space=space, **row))["revision"] == 1
+    assert await call("knowledge_search", query="PX45", spaces=["personal", "gamestudio"])
+    assert (await call("knowledge_metrics"))["peak"] >= 1
     await call("knowledge_audit", space="gamestudio", limit=501, fail=True)
-    await call(
-        "knowledge_search", query="PX45", spaces=["personal", "gamestudio"], fail=True
-    )
-    assert await call("knowledge_search", query="PX45", spaces=["gamestudio"])
 
 
 async def main():
     async with httpx.AsyncClient(trust_env=False) as client:
-        assert (await client.post(URL)).status_code == 401
         assert (
             await client.post(URL, headers={"Origin": "https://example.org"})
         ).status_code == 403
-    await exercise("token", lifecycle)
-    await exercise("token", decisions)
-    await exercise("studio-reader", restricted)
+    await exercise(lifecycle)
+    await exercise(decisions)
+    await exercise(open_access, Authorization="Bearer ignored-by-kg42")
     print(
-        "Decisions, revisions, audit, isolation, stale writes, links, Korean search and authorization OK"
+        "Decisions, revisions, audit, isolation, stale writes, links, Korean search and open LAN access OK"
     )
 
 

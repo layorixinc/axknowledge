@@ -1,16 +1,54 @@
 """Run with .venv/bin/python test_studio.py after npm run build in web/."""
 
-import json
 import os
-import secrets
 import socket
 import subprocess
 import sys
 import tempfile
 import time
-from pathlib import Path
+
+import httpx2 as httpx
 
 import backup
+
+
+def start(env):
+    """Start server.py on a free loopback port; returns (process, port)."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    proc = subprocess.Popen(
+        [sys.executable, "server.py"],
+        env=dict(env, KG_HOST="127.0.0.1", KG_PORT=str(port)),
+    )
+    for _ in range(100):
+        if proc.poll() is not None:
+            raise RuntimeError("server exited")
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            return proc, port
+        except OSError:
+            time.sleep(0.1)
+    raise RuntimeError("server did not start")
+
+
+def stop(proc):
+    proc.terminate()
+    proc.wait(timeout=10)
+
+
+def outside_lan(env):
+    """A5: a client outside KG_LAN is refused everywhere, with or without credentials."""
+    proc, port = start(dict(env, KG_LAN="10.0.0.0/8"))
+    base = f"http://127.0.0.1:{port}"
+    json_headers = {"Origin": base, "Content-Type": "application/json"}
+    try:
+        with httpx.Client(trust_env=False) as client:
+            assert client.get(base + "/").status_code == 403
+            assert client.post(base + "/mcp", json={}).status_code == 403
+            assert client.post(base + "/api/spaces", json={}, headers=json_headers).status_code == 403
+    finally:
+        stop(proc)
 
 
 def main():
@@ -29,37 +67,20 @@ def main():
                     source="test",
                 ),
             )
-        home = Path(tmp)
-        for role in ["reader", "writer"]:
-            (home / role).write_text(secrets.token_hex(32))
-        (home / "access.json").write_text(
-            json.dumps({"reader": {"gamestudio": "read"}, "writer": {"*": "write"}})
-        )
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            addr = sock.getsockname()
-        env = dict(
-            os.environ,
-            KG_HOME=tmp,
-            KG_HOST=addr[0],
-            KG_PORT=str(addr[1]),
-            KG_DB_PORT=str(port),
-            KG_LAN="127.0.0.0/8",
-        )
-        proc = subprocess.Popen([sys.executable, "server.py"], env=env)
+        env = dict(os.environ, KG_HOME=tmp, KG_DB_PORT=str(port), KG_LAN="127.0.0.0/8")
+        proc, web = start(env)
         try:
-            for _ in range(100):
-                if proc.poll() is not None:
-                    raise RuntimeError("server exited")
-                try:
-                    socket.create_connection(addr, timeout=1).close()
-                    break
-                except OSError:
-                    time.sleep(0.1)
-            subprocess.run(["npm", "test"], cwd="web", env=env, check=True, timeout=70)
+            subprocess.run(
+                ["npm", "test"],
+                cwd="web",
+                env=dict(env, KG_HOST="127.0.0.1", KG_PORT=str(web)),
+                check=True,
+                timeout=70,
+            )
         finally:
-            proc.terminate()
-            proc.wait(timeout=10)
+            stop(proc)
+        outside_lan(env)
+        print("PASS outside-LAN clients refused (/, /mcp, /api)")
 
 
 if __name__ == "__main__":

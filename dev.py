@@ -2,9 +2,7 @@
 
 import argparse
 import ipaddress
-import json
 import os
-import secrets
 import signal
 import socket
 import subprocess
@@ -37,12 +35,7 @@ def sandbox(home, command, lan=None):
         KG_BACKUP_IMAGE=IMAGE,
         OPENBLAS_NUM_THREADS="1",
     )
-    data = Path(os.environ["KG_HOME"])
-    data.mkdir(parents=True)
-    grants = {"token": {"*": "write"}, "studio-reader": {"gamestudio": "read"}}
-    (data / "access.json").write_text(json.dumps(grants))
-    for filename in grants:
-        (data / filename).write_text(secrets.token_hex(32))
+    Path(os.environ["KG_HOME"]).mkdir(parents=True)
     with socket.socket() as sock:
         sock.bind((bind, 0 if command == "verify" else 18743))
         port = sock.getsockname()[1]
@@ -58,7 +51,6 @@ def sandbox(home, command, lan=None):
             KG_PORT=str(port),
             KG_URL=url + "/mcp",
             KG_TEST_URL=url + "/mcp",
-            KG_TOKEN_FILE=str(data / "token"),
         )
         from redis.exceptions import ConnectionError, BusyLoadingError
 
@@ -88,7 +80,7 @@ def sandbox(home, command, lan=None):
             else:
                 raise RuntimeError("Sandbox server startup timed out")
             if command == "serve":
-                print(f"{url}/  |  temporary token file: {data / 'token'}", flush=True)
+                print(f"{url}/  |  dev sandbox ready (no auth)", flush=True)
                 if proc.wait():
                     raise RuntimeError("Sandbox stopped unexpectedly")
             else:

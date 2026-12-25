@@ -12,11 +12,9 @@ import asyncio
 import json
 import os
 import sys
-from pathlib import Path
 from typing import Any
 
 DEFAULT_URL = "http://192.168.219.105:8742/mcp"
-DEFAULT_TOKEN_FILE = "~/.local/share/knowledge-service/token"
 
 FIELD_LIMITS = {"subject": 512, "relation": 100, "target": 512, "fact": 12000, "source": 2000}
 RECORD_FIELDS = tuple(FIELD_LIMITS)
@@ -232,13 +230,13 @@ def build_parser() -> argparse.ArgumentParser:
         prog="kg",
         description="Knowledge-service MCP client. Any other server tool can be run as "
         "'kg TOOL_NAME --param value' (options derived from its input schema).",
-        epilog=f"Environment: KG_URL (default {DEFAULT_URL}), KG_TOKEN_FILE (default {DEFAULT_TOKEN_FILE}), "
-        "KG_TIMEOUT seconds (default 60).",
+        epilog=f"Environment: KG_URL (default {DEFAULT_URL}), KG_TIMEOUT seconds (default 60). "
+        "No credentials: the server admits LAN clients (KG-42).",
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     for name, (tool, help_text, builder, _) in COMMANDS.items():
         builder(sub.add_parser(name, help=f"{help_text} [{tool}]", description=f"{help_text} (tool {tool})"))
-    audit = sub.add_parser("audit", help="recent changes with principal, IP and self-reported labels")
+    audit = sub.add_parser("audit", help="recent changes with client IP and self-reported labels")
     add_space(audit)
     audit.add_argument("--limit", type=positive_int, default=50)
     audit.add_argument("--offset", type=nonneg_int, default=0)
@@ -339,17 +337,6 @@ def coerce_arguments(arguments: dict[str, Any], tool: Any | None) -> dict[str, A
 # Connection
 
 
-def load_token() -> str:
-    path = Path(os.path.expanduser(os.environ.get("KG_TOKEN_FILE") or DEFAULT_TOKEN_FILE))
-    try:
-        token = path.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise CliError(f"cannot read token file {path}: {exc.strerror or exc}", EXIT_CONNECT) from None
-    if not token:
-        raise CliError(f"token file {path} is empty", EXIT_CONNECT)
-    return token
-
-
 def _leaf_exceptions(exc: BaseException) -> list[BaseException]:
     if isinstance(exc, BaseExceptionGroup):
         leaves: list[BaseException] = []
@@ -370,14 +357,12 @@ async def run_session(url: str, action) -> Any:
     from mcp.client.streamable_http import streamable_http_client
     from mcp.shared._httpx_utils import create_mcp_http_client
 
-    token = load_token()
     try:
         timeout_s = float(os.environ.get("KG_TIMEOUT") or 60)
     except ValueError:
         raise CliError("KG_TIMEOUT must be a number of seconds", EXIT_CONNECT) from None
     http = create_mcp_http_client(
-        headers={"Authorization": f"Bearer {token}",
-                 "X-KG-Client": os.getenv("KG_CLIENT", socket.gethostname()[:64]),
+        headers={"X-KG-Client": os.getenv("KG_CLIENT", socket.gethostname()[:64]),
                  "X-KG-Agent": os.getenv("KG_AGENT", "kg-cli")},
         timeout=httpx2.Timeout(timeout_s, connect=min(timeout_s, 10.0)),
     )
@@ -405,8 +390,8 @@ async def run_session(url: str, action) -> Any:
         for leaf in leaves:
             if isinstance(leaf, (CliError, SystemExit, KeyboardInterrupt)):
                 raise leaf from None
-        if http_status and http_status[-1] in (401, 403):
-            raise CliError(f"HTTP {http_status[-1]} from {url} (check KG_TOKEN_FILE)", EXIT_CONNECT) from None
+        if http_status and http_status[-1] == 403:
+            raise CliError(f"HTTP 403 from {url}: client outside the server's LAN or sent an Origin header", EXIT_CONNECT) from None
         for leaf in leaves:
             if isinstance(leaf, MCPError):
                 if not connected:

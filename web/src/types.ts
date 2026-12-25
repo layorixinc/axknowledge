@@ -9,7 +9,8 @@ export type Row = {
   fact: string;
   source: string;
   actor?: {
-    principal: string;
+    /** Credential name; only on changes recorded before KG-42. */
+    principal?: string;
     ip: string;
     agent: string;
     client: string;

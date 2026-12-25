@@ -5,39 +5,26 @@ import GraphPanel from "./GraphPanel";
 import EditorPanel from "./EditorPanel";
 import type { Api, Row, Summary } from "./types";
 
-type Space = { name: string; writable: boolean; cursor: string };
-type Session = { token: string; spaces: Space[] };
+type Space = { name: string; cursor: string };
 type Page = {
   result: Summary[];
   more?: boolean;
   mode?: string;
   reason?: string;
 };
-async function request<T>(
-  token: string,
-  method: string,
-  args: object,
-  signal?: AbortSignal,
-): Promise<T> {
+/** KG-42: no credentials; the server admits LAN clients with a matching Host and Origin. */
+async function request<T>(method: string, args: object, signal?: AbortSignal): Promise<T> {
   const res = await fetch("/api/" + method, {
     method: "POST",
     signal,
-    headers: {
-      Authorization: "Bearer " + token,
-      "Content-Type": "application/json",
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(args),
   });
   if (!res.ok) {
     const msg = await res.json().catch(() => null);
-    throw Object.assign(
-      new Error(
-        res.status === 401
-          ? "인증 토큰이 올바르지 않습니다."
-          : msg || `요청 실패 (${res.status})`,
-      ),
-      { status: res.status },
-    );
+    throw Object.assign(new Error(msg || `요청 실패 (${res.status})`), {
+      status: res.status,
+    });
   }
   return res.json();
 }
@@ -64,86 +51,62 @@ function Brand() {
   );
 }
 function App() {
-  const [session, set] = useState<Session | null>(null),
+  const [spaces, set] = useState<Space[] | null>(null),
     [error, fail] = useState(""),
     [busy, wait] = useState(false);
   const [index, choose] = useState(0);
-  if (session)
-    return (
-      <Workspace
-        key={index}
-        session={session}
-        index={index}
-        choose={choose}
-        logout={() => {
-          set(null);
-          choose(0);
-        }}
-      />
-    );
+  async function connect() {
+    wait(true);
+    fail("");
+    try {
+      const found = await request<Space[]>("spaces", {});
+      if (!found.length) throw Error("지식 공간이 없습니다.");
+      set(found);
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  useEffect(() => {
+    void connect();
+  }, []);
+  if (spaces)
+    return <Workspace key={index} spaces={spaces} index={index} choose={choose} />;
   return (
     <main className="login">
       <form
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
-          const token = String(
-            new FormData(e.currentTarget).get("token"),
-          ).trim();
-          wait(true);
-          fail("");
-          try {
-            const spaces = await request<Space[]>(token, "spaces", {});
-            if (!spaces.length)
-              throw Error("접근 가능한 지식 공간이 없습니다.");
-            set({ token, spaces });
-          } catch (e) {
-            fail((e as Error).message);
-          } finally {
-            wait(false);
-          }
+          void connect();
         }}
       >
         <Brand />
         <h1>지식 공간에 연결</h1>
-        <p>Knowledge 서비스에서 발급한 토큰을 입력하세요.</p>
-        <label htmlFor="token">접근 토큰</label>
-        <input
-          id="token"
-          name="token"
-          autoComplete="off"
-          type="password"
-          required
-          placeholder="토큰 붙여넣기"
-        />
-        <button className="primary" type="submit" disabled={busy}>
-          {busy ? "연결 중…" : "연결하기"}
-        </button>
+        <p>{busy ? "공간 목록을 불러오는 중…" : "Knowledge 서비스에 연결하지 못했습니다."}</p>
         {error && <p role="alert">{error}</p>}
-        <small>
-          토큰은 이 탭의 메모리에만 유지됩니다. HTTP 연결이므로 신뢰하는
-          내부망에서만 사용하세요.
-        </small>
+        <button className="primary" type="submit" disabled={busy}>
+          다시 시도
+        </button>
+        <small>인증 없이 LAN에 열린 서비스입니다. HTTP 연결이므로 신뢰하는 내부망에서만 사용하세요.</small>
       </form>
     </main>
   );
 }
 function Workspace({
-  session,
+  spaces,
   index,
   choose,
-  logout,
 }: {
-  session: Session;
+  spaces: Space[];
   index: number;
   choose: (i: number) => void;
-  logout: () => void;
 }) {
-  const { token, spaces } = session,
-    space = spaces[index],
-    { name, writable } = space;
+  const space = spaces[index],
+    { name } = space;
   const api = useMemo<Api>(
-    () => (method, args) => request(token, method, { ...args, space: name }),
-    [token, name],
+    () => (method, args) => request(method, { ...args, space: name }),
+    [name],
   );
   const [epoch, bump] = useState(0),
     [online, status] = useState(true),
@@ -178,7 +141,6 @@ function Workspace({
       while (!signal.aborted) {
         try {
           const next = await request<{ cursor: string }>(
-            token,
             "changes",
             { space: name, cursor },
             signal,
@@ -195,9 +157,9 @@ function Workspace({
           if (
             e instanceof Error &&
             "status" in e &&
-            [401, 403, 409].includes(Number(e.status))
+            [403, 409].includes(Number(e.status))
           ) {
-            notify("다시 로그인하세요.");
+            notify("페이지를 새로고침하세요.");
             return;
           }
           const { promise, resolve } = Promise.withResolvers<void>();
@@ -211,7 +173,7 @@ function Workspace({
       controller.abort();
       window.removeEventListener("beforeunload", prevent);
     };
-  }, [space, token, name]);
+  }, [space, name]);
   useEffect(() => {
     let active = true;
     load(true);
@@ -267,7 +229,7 @@ function Workspace({
     create(newRow);
     warn("");
   }
-  const shared = { api, row, writable, onSelect: select, epoch };
+  const shared = { api, row, onSelect: select, epoch };
   const browse = (deleted: boolean) => {
     type("");
     setView({ ...view, query: "", offset: 0, deleted });
@@ -289,25 +251,19 @@ function Workspace({
             </option>
           ))}
         </select>
-        <span className="permission">
-          {writable ? "편집 가능" : "읽기 전용"}
+        <span className="open-access" title="KG-42: 인증·권한 없이 같은 LAN의 모든 기기가 읽고 쓸 수 있습니다.">
+          인증 없음 · LAN 개방
         </span>
         <span className={"live " + (online ? "" : "down")} role="status">
           {online ? "실시간 연결" : "연결 끊김"} <small>{notice}</small>
         </span>
-        <button onClick={() => discard() && logout()}>로그아웃</button>
       </header>
       <main className="panes">
         <aside className="library">
           <div className="filters">
             <div className="heading">
               <h2>지식 목록</h2>
-              <button
-                id="new"
-                className="primary"
-                disabled={!writable}
-                onClick={() => reset(true)}
-              >
+              <button id="new" className="primary" onClick={() => reset(true)}>
                 ＋ 새 지식
               </button>
             </div>
@@ -403,7 +359,7 @@ function Workspace({
           key={root?.id ?? "overview"}
           {...shared}
           root={root}
-          writable={writable && !row?.deleted}
+          writable={!row?.deleted}
           results={page.result}
           onOpen={(id) => void select(id, false, true)}
           onChanged={() => bump((n) => n + 1)}

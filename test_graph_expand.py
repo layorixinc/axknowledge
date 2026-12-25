@@ -18,7 +18,7 @@ class GraphExpand(unittest.TestCase):
         _, port = cls.stack.enter_context(backup.ephemeral())
         cls.store = backup.knowledge(port)
         cls.ids = seed(cls.store)
-        cls.studio = Studio(cls.store, None, lambda space, write=False: True, {})
+        cls.studio = Studio(cls.store, None, {})
 
     @classmethod
     def tearDownClass(cls):
