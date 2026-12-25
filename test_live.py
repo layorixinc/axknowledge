@@ -12,6 +12,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 URL = os.environ["KG_TEST_URL"]
+SEARCH_META = {"score", "matched", "unmatched"}
 assert URL.startswith("http://127.0.0.1:")
 
 
@@ -27,7 +28,7 @@ async def exercise(fn, **extra):
         ):
             await session.initialize()
 
-            async def call(tool, fail=False, **args):
+            async def call(tool, fail=False, meta=False, **args):
                 res = await session.call_tool(tool, args)
                 assert res.is_error == fail, (tool, res.content)
                 if fail:
@@ -36,7 +37,11 @@ async def exercise(fn, **extra):
                     assert text.startswith(f"Error executing tool {tool}: {{"), text
                     return json.loads(text[text.index("{"):])
                 d = res.structured_content
-                return d.get("result", d)
+                d = d.get("result", d)
+                if tool == "knowledge_search" and not meta:
+                    # WO-09: ranking metadata is checked separately; compare the records themselves.
+                    d = [{k: v for k, v in r.items() if k not in SEARCH_META} for r in d]
+                return d
 
             await fn(call)
 
@@ -73,6 +78,12 @@ async def lifecycle(call):
     assert not await call(
         "knowledge_search", query="미끄러짐", spaces=["project:alpha"]
     )
+    # WO-09: every result says how strongly and on which asked words it matched.
+    ranked = await call("knowledge_search", query="미끄러짐 빙하", spaces=["gamestudio"], meta=True)
+    assert all(isinstance(r["score"], float) for r in ranked), ranked
+    assert (ranked[0]["id"], ranked[0]["matched"], ranked[0]["unmatched"]) == (a["id"], ["미끄러짐"], ["빙하"]), ranked
+    # A neighbour through a shared entity shows it matched none of the asked words.
+    assert all(sorted(r["matched"] + r["unmatched"]) == ["미끄러짐", "빙하"] for r in ranked), ranked
     assert [a] == await call(
         "knowledge_search",
         query="PX-45",

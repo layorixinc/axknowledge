@@ -5,7 +5,7 @@ import sqlite3
 import threading
 from collections import defaultdict
 from contextvars import ContextVar
-from retrieval import asks_cause, words, expand, candidates, identifiers, query_words, rank
+from retrieval import asks_cause, words, expand, candidates, identifiers, matched_words, query_words, rank
 from dedupe import group
 from errors import Conflict, Deleted, NotFound
 from relations import suggest
@@ -455,6 +455,9 @@ class Knowledge:
                 for row in rows:
                     d = unpack(space, row)
                     present = set(tokens(" ".join(d[k] for k in FIELDS)))
+                    # WO-09: let the consumer see which asked words this result contains.
+                    d["matched"] = matched_words(query_list, present, groups)
+                    d["unmatched"] = [w for w in query_list if w not in d["matched"]]
                     yield (
                         d["id"],
                         (
@@ -485,7 +488,9 @@ class Knowledge:
                 # Keep direct evidence ahead of incidental one-hop matches.
                 if cid not in direct and direct and not intent and len(terms) > 3:
                     score *= 0.45
-                hits.append((score + related.get(cid, 0), d))
+                score += related.get(cid, 0)
+                d["score"] = round(score, 3)
+                hits.append((score, d))
         # WO-05: the same text in another form becomes an alternate of the better-ranked result.
         found = group([d for _, d in sorted(hits, key=lambda pair: (-pair[0], pair[1]["id"]))], limit)
         for d in found:

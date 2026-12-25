@@ -2,7 +2,7 @@ import json
 import unittest
 from paging import page, read_part
 from hybrid import fuse
-from retrieval import asks_cause, expand, identifiers, phrase_hits, query_words, word_coverage
+from retrieval import asks_cause, expand, identifiers, matched_words, phrase_hits, query_words, word_coverage
 
 
 class SearchTests(unittest.TestCase):
@@ -76,6 +76,13 @@ class SearchTests(unittest.TestCase):
         english = {"footsoldier", "guide", "openpose", "lines"}
         self.assertEqual(word_coverage(words, english, groups), 1.0)
         self.assertAlmostEqual(word_coverage(words, {"footsoldier"}, groups), 1 / 3)
+
+    def test_matched_words_split_query_words(self):
+        # WO-09: the consumer sees which asked words a result contains (literally or by alias).
+        words = query_words("Rokoko 모션캡처 수트 가이드")
+        groups = expand("Rokoko 모션캡처 수트 가이드")[1]
+        self.assertEqual(matched_words(words, {"guide", "수트"}, groups), ["수트", "가이드"])
+        self.assertEqual(word_coverage(words, {"guide", "수트"}, groups), 0.5)
 
     def test_phrase_hits_count_adjacent_query_words_but_not_paths(self):
         self.assertEqual(phrase_hits(["상위", "5", "개"], "시각 평가 상위 5개"), 2)

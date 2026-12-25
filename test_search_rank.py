@@ -55,6 +55,18 @@ class Ranking(unittest.TestCase):
         # WO-04 S5
         self.assertEqual(self.rank("soldier 스켈레톤 가이드", "guide"), 1)
 
+    def test_results_carry_score_and_matched_words(self):
+        # WO-09: scores are visible, non-increasing, and say which query words matched.
+        found = self.store.search([SPACE], "QX7 스켈레톤 가이드", 5)
+        scores = [d["score"] for d in found]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+        top = found[0]
+        self.assertEqual(top["id"], self.ids["code"])
+        self.assertEqual(top["matched"], ["qx7", "스켈레톤", "가이드"])
+        self.assertEqual(top["unmatched"], [])
+        other = next(d for d in found if d["id"] == self.ids["common1"])
+        self.assertEqual(other["unmatched"], ["qx7"])
+
     def test_rare_code_is_preserved(self):
         # WO-04 S6: experiment codes and names outrank common wording that lacks them.
         self.assertEqual(self.rank("QX7 스켈레톤 가이드", "code"), 1)

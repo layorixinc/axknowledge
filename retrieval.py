@@ -64,8 +64,8 @@ def needed(word):
     return [word]
 
 
-def word_coverage(query, present, groups):
-    """Share of query words found literally or through an alias of their concept group."""
+def matched_words(query, present, groups):
+    """Query words a document contains, literally or through an alias of their concept group."""
 
     def satisfied(word):
         if all(t in present for t in needed(word)):
@@ -75,7 +75,12 @@ def word_coverage(query, present, groups):
             for aliases in groups.values()
         )
 
-    return sum(map(satisfied, query)) / len(query)
+    return [w for w in query if satisfied(w)]
+
+
+def word_coverage(query, present, groups):
+    """Share of query words found literally or through an alias of their concept group."""
+    return len(matched_words(query, present, groups)) / len(query)
 
 
 PUNCTUATION = re.compile(r"[·|,()\[\]{}<>:;'\"`*_#-]")  # "/" stays: path segments are not phrases
