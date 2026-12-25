@@ -217,6 +217,34 @@ async def errors(call):
     assert (await call("knowledge_read", **key))["revision"] == 2
 
 
+async def bulk(call):
+    """WO-10: per-item registration and linking through MCP."""
+    await call("space_create", space="gamestudio")
+    items = [dict(subject="일괄 주체", relation="ValidatedBy", target=f"검증 {i}", fact=f"검증 {i} 결과",
+                  source="test:wo10") for i in range(3)]
+    items.append(dict(items[0], relation="Decision", target="A", fact="A로 한다"))
+    items.append(dict(items[0], relation="Decision", target="B", fact="B로 한다"))
+    items.append(dict(items[0], target="키", fact="API_KEY=example"))
+    out = await call("knowledge_remember_many", space="gamestudio", items=items)
+    assert [r["status"] for r in out["results"]] == ["created"] * 4 + ["conflict", "error"], out
+    assert out["counts"] == {"created": 4, "conflict": 1, "error": 1}, out
+    again = await call("knowledge_remember_many", space="gamestudio", items=items[:3])
+    assert [r["status"] for r in again["results"]] == ["duplicate"] * 3, again
+    ids = [r["id"] for r in out["results"][:3]]
+    found = await call("knowledge_search", query="일괄 주체 검증", spaces=["gamestudio"], mode="local")
+    assert set(ids) <= {r["id"] for r in found}, found
+    history = await call("knowledge_history", space="gamestudio", id=ids[0])
+    assert history[0]["actor"]["agent"] == "test-agent"
+    links = [dict(relation="Supports", target_id=t) for t in ids[1:]] + [dict(relation="Supports", target_id=ids[0])]
+    linked = await call("knowledge_link_many", space="gamestudio", id=ids[0], links=links)
+    assert [r["status"] for r in linked["results"]] == ["linked", "linked", "error"], linked
+    again = await call("knowledge_link_many", space="gamestudio", id=ids[0], links=links)
+    assert [r["status"] for r in again["results"]] == ["exists", "exists", "error"], again
+    assert len((await call("knowledge_neighbors", space="gamestudio", id=ids[0]))["links"]) == 2
+    e = await call("knowledge_remember_many", space="gamestudio", items=[], fail=True)
+    assert e["code"] == "INVALID_ARGUMENT", e
+
+
 async def open_access(call):
     assert {"gamestudio", "personal", "project:alpha"} <= set(await call("space_list"))
     await call("space_create", space="gamestudio")
@@ -260,6 +288,7 @@ async def main():
     await exercise(decisions)
     await exercise(open_access, Authorization="Bearer ignored-by-kg42")
     await exercise(errors)
+    await exercise(bulk)
     print(
         "Decisions, revisions, audit, isolation, stale writes, links, Korean search, open LAN access"
         " and actionable errors OK"

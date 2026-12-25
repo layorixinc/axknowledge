@@ -102,6 +102,7 @@ def sandbox(home, command, lan=None):
                     "test_errors",
                     "test_dedupe",
                     "test_revisions",
+                    "test_bulk",
                     "test_flight",
                     "test_capacity",
                     "test_incremental",

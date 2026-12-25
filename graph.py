@@ -312,7 +312,8 @@ class Knowledge:
         g = self.graph(space)
         edge = "MATCH (a)-[l:LINK {relation:$rel}]->(b) "
         # The space lock makes duplicate link requests idempotent, including the audit trail.
-        if remove or not g.ro_query(query + edge + "RETURN a.id", args).result_set:
+        created = remove or not g.ro_query(query + edge + "RETURN a.id", args).result_set
+        if created:
             query += edge + "DELETE l " if remove else "CREATE (a)-[:LINK {relation:$rel}]->(b) "
             query += """CREATE (:Audit {cid:$left,target:$right,relation:$rel,actor:$actor,
                         at:$at,operation:$op}) RETURN a.id"""
@@ -324,6 +325,7 @@ class Knowledge:
             relation=relation,
             target_id=target_id,
             linked=not remove,
+            created=bool(created and not remove),
         )
 
     @synchronized

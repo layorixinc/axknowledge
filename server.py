@@ -6,6 +6,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+from typing import TypedDict
 
 import uvicorn
 from mcp.server.mcpserver import MCPServer
@@ -68,7 +69,10 @@ async def mutate(space, fn, *args, **kwargs):
         if "linked" in result:
             engine.sync.generation += 1
         elif "changed" in result:
-            engine.sync.changed(result.pop("changed"))
+            changed = result.pop("changed")
+            # WO-10: a bulk request reports every record it created.
+            for row in changed if isinstance(changed, list) else [changed]:
+                engine.sync.changed(row)
         elif "deleted" in result:
             engine.sync.changed(result)
         studio.feeds[space].publish()
@@ -118,6 +122,42 @@ async def knowledge_remember(
     from workflow import remember
 
     return await mutate(space, remember, store, space, locals(), replaces, revision)
+
+
+class FactItem(TypedDict):
+    subject: str
+    relation: str
+    target: str
+    fact: str
+    source: str
+
+
+class LinkItem(TypedDict):
+    relation: str
+    target_id: str
+
+
+@tool
+async def knowledge_remember_many(space: str, items: list[FactItem]) -> dict[str, object]:
+    """Register 1..50 facts in one call, each exactly like knowledge_remember without replacement.
+    Items are applied one by one in order; a failing item never stops the rest. Each result has
+    `index` and `status`: created | duplicate | conflict (an existing Decision/Preference or same
+    fact differs: id+revision given, nothing written) | ambiguous | deleted | error (code, message).
+    Earlier items count as existing for later ones. Re-sending is safe. To supersede a decision,
+    confirm and use knowledge_remember with replaces+revision."""
+    from workflow import remember_many
+
+    return await mutate(space, remember_many, store, space, items)
+
+
+@tool
+async def knowledge_link_many(space: str, id: str, links: list[LinkItem]) -> dict[str, object]:
+    """Create 1..50 directed links from one record in one call. Each result: `index`, `status`
+    linked | exists | error (code, message), `relation`, `target_id`. A failing link never stops the
+    rest; re-sending is safe and adds no duplicate link or audit entry."""
+    from workflow import link_many
+
+    return await mutate(space, link_many, store, space, id, links)
 
 
 @tool
