@@ -1,6 +1,6 @@
 # KG-42 Knowledge LAN 개방 접근 (인증 제거, 보안은 후속 과제)
 
-상태: 기획 확정 · 에셋 미착수 · 설계 미착수 · 구현 미착수 · 라이브 검증 미착수
+상태: 기획 확정 · 에셋 완료 · 설계 확정 · 구현 미착수 · 라이브 검증 미착수
 
 ## 1. 기획
 
@@ -47,3 +47,47 @@ LAN 안의 클라이언트(웹, OMP MCP, `kg` CLI)가 자격 없이 모든 공�
 - 웹은 로그인 없이 공간 목록·검색·편집·그래프가 동작한다.
 - 변경 기록 actor는 `{ip, client, agent}`이고 이력·감사 조회가 동작한다.
 - `dev.py verify`, `storage.sandbox verify` 통과.
+
+## 2. 에셋
+
+| 에셋 | 파일 | 내용 |
+|---|---|---|
+| 개방 상태 배지 | `web/src/main.css` `.open-access` | 상단 바의 "편집 가능/읽기 전용" 대신 주황 테두리 배지 "인증 없음 · LAN 개방". 노출 상태를 항상 보이게 한다. |
+| 비LAN 서버 픽스처 | `test_studio.py` (설계 3.3) | `KG_LAN=10.0.0.0/8`로 띄운 두 번째 격리 서버. 루프백 클라이언트가 LAN 밖으로 취급되는지 확인한다. |
+
+시각 아이콘·데모 데이터 추가는 없다(기존 `seed_demo.py` 사용).
+
+## 3. 설계
+
+### 3.1 서버 (`server.py`)
+
+- 삭제: `load_credentials`, `credentials`, `access` ContextVar, `allowed`, `check`, 모든 도구의 `check(...)` 호출, `knowledge_metrics`의 관리자 검사, `access.json` 필수 로드. `KG_HOME`은 벡터·`external-spaces.json` 위치로 계속 쓴다.
+- `guarded` 요청 처리 순서: lifespan → 클라이언트 IP ∉ `KG_LAN`이면 403 → `/mcp`는 Origin 헤더가 있으면 403 → 그 외 경로는 Host가 `KG_HOST:KG_PORT`가 아니면 403, 정적 파일 제공, `/api/*` POST·정확한 Origin·`application/json`이 아니면 403 → 라벨 형식(`[A-Za-z0-9_.:-]{1,64}`) 위반 400 → 용량 슬롯(`/api/changes`는 리스너 슬롯) → 처리. `Authorization` 헤더는 읽지 않는다.
+- actor: `{ip, client, agent}`. `principal` 키를 넣지 않는다.
+- `space_list`는 모든 공간을 반환한다.
+
+### 3.2 Studio (`studio.py`)·웹
+
+- `Studio(store, engine, tools)`: `allowed` 인자 제거. `spaces` 응답은 `{name, cursor}`. 다른 메서드의 403 분기 제거(공간 인자 누락은 400).
+- `main.tsx`: 로그인 폼·토큰·로그아웃 제거. 앱 시작 시 `spaces`를 불러오고 실패하면 오류와 다시 시도 버튼. 변경 구독이 403/409를 받으면 "새로고침하세요" 안내 후 중지. 상단은 공간 선택·`인증 없음 · LAN 개방` 배지·실시간 상태.
+- `EditorPanel`: `writable` 속성 제거(삭제된 항목만 읽기 전용). `GraphPanel`의 `writable`은 "선택한 지식이 삭제되지 않음"으로 계속 받는다.
+- `types.ts` `actor.principal`은 선택 필드(기존 기록 호환).
+
+### 3.3 CLI·개발 도구
+
+- `kg.py`: `load_token`, `DEFAULT_TOKEN_FILE`, `KG_TOKEN_FILE`, Authorization 헤더 제거. HTTP 403은 "LAN/Origin 거부"로 안내.
+- `dev.py`: 토큰·`access.json` 생성과 `KG_TOKEN_FILE` 제거. 준비 출력 `<url>/  |  dev sandbox ready (no auth)`.
+
+### 3.4 테스트 시나리오
+
+| # | 계층 | 시나리오 | 기대 |
+|---|---|---|---|
+| A1 | MCP (`test_live.py`) | 헤더 없이 세션 열고 생성·쓰기·결정·이력·감사·링크·지표 전체 흐름 | 성공. 이력 actor `{client, agent, ip}` |
+| A2 | MCP | 임의 `Authorization: Bearer x` 포함 요청 | 무시되고 성공 |
+| A3 | MCP | Origin 헤더 포함 `/mcp` | 403 |
+| A4 | MCP | 모든 공간 쓰기(`personal`, `project:alpha`, `gamestudio`), `space_list`가 전 공간 반환 | 성공 |
+| A5 | HTTP (`test_studio.py`) | `KG_LAN=10.0.0.0/8` 서버에 루프백 `/mcp`·`/api/spaces`·`/` | 403 |
+| A6 | 웹 (`web/test.mjs`) | 잘못된 Origin `/api` | 403 |
+| A7 | 웹 | 로그인 없이 목록·새 지식·충돌·링크·삭제·복원·검색·그래프 | 통과, 토큰 입력란 없음, 배지 표시 |
+| A8 | 부하 (`test_concurrency.py`) | 헤더 없는 50 클라이언트 CAS | 승자 1, actor `ip=127.0.0.1` |
+| A9 | 라이브 | LAN 개발 서버에서 다른 PC 주소로 Chrome 접속·편집, `kg` CLI(개발 `kg.py`)·raw MCP 호출 | 자격 없이 성공 |

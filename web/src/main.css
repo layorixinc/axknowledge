@@ -142,10 +142,18 @@ h2 {
   color: #90ebd0;
   font-size: 13px;
 }
-.live small,
-.permission {
+.live small {
   color: #c1d4d9;
   font-size: 12px;
+}
+/* KG-42: no authentication on the LAN; keep the exposure visible. */
+.open-access {
+  padding: 2px 8px;
+  border: 1px solid #e0a100;
+  border-radius: 999px;
+  color: #ffd27a;
+  font-size: 12px;
+  white-space: nowrap;
 }
 .panes {
   display: grid;
