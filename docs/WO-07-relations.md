@@ -1,6 +1,6 @@
 # WO-07 실험 간 근거 있는 관계 추천 (KG-40 연계)
 
-상태: 기획 확정 · 에셋 미착수 · 설계 미착수 · 구현 미착수 · 라이브 검증 미착수
+상태: 기획 확정 · 에셋 완료 · 설계 확정 · 구현 미착수 · 라이브 검증 미착수
 
 ## 1. 기획
 
@@ -31,3 +31,47 @@
 - 측정 근거와 사용자 판단 근거가 구분되어 표시된다.
 - 승인 후 Q의 `knowledge_neighbors`에 원인(O·P)과 비교 기준(N)이 직접 링크로 나온다.
 - 운영에서는 읽기 전용 후보 조회만 시험하고 링크를 만들지 않는다.
+
+## 2. 에셋
+
+| 파일 | 내용 |
+|---|---|
+| `test_relations.py` 내 `REPORT` | 합성 보고서 한 문서의 절 6개(N, O, P, Q, R, 다른 문서의 N). Q는 운영 Q 절과 같은 구조의 문장(원인·비교·유지·측정·사용자 판단)을 합성 문구로 담는다. R은 본문에 다른 절을 언급하지 않는다. 운영 원문은 복사하지 않는다 |
+
+새 시각 자원은 없다(웹 UI 비범위).
+
+## 3. 설계
+
+### 3.1 순수 함수 `relations.py`
+
+| 함수 | 동작 |
+|---|---|
+| `label(subject)` | 제목의 `"<접두>: "` 뒤 첫 토큰이 절 코드(`[A-Z][A-Z0-9]{0,3}`, 선택적 `-[A-Z0-9]{1,4}`)이고 뒤에 공백이 오면 코드. 예: `Spine: Q - …` → `Q`, `Spine: I-02 판정 — …` → `I-02`, `Spine: Spine 실험 보고서` → 없음 |
+| `segments.source_file(source)` | 출처의 문서 파일. 수집 조각 `gamestudio:<path> chunk=…` → `<path>`, 레거시 `<path>:<line>`·`<path>:<line> part=i/n` → `<path>`. 그 밖은 없음 |
+| `sentences(text)` | 줄바꿈·문장 끝(`.`, `!`, `?`)과 ` · `로 나눈다 |
+| `mentions(sentence, code)` | 코드 앞뒤가 영문·숫자·`-`가 아닐 때만 언급(`A-BF`는 `A`·`BF` 언급 아님, `N의`·`N·P·Q`는 언급) |
+| `kind(sentence)` | 단서 순서대로 `Explains`(원인·때문·탓·과정에서·문제·찌그러·변형·실패) → `ComparedWith`(비교·대조·대비·순이다·`→`) → `BuildsOn`(유지·기준·바탕·같다·재사용·고정) → `References` |
+| `basis(sentence)` | `judgment`(사용자·선호·승인·판단·채택) 우선, 아니면 숫자+단위(`%`, `px`, `ms`, `시점`, `개`)면 `measurement`, 그 밖 `text` |
+| `suggest(record, siblings, linked, limit)` | 기록 본문의 문장마다 형제 절 코드 언급을 찾아 (대상, 관계)별로 근거(최대 3문장, 문장당 300자)를 모은다. 자기 코드와 이미 같은 방향·관계로 연결된 쌍은 제외. 정렬: 근거 수 내림차순, 관계 순서(Explains, ComparedWith, BuildsOn, References), 대상 ID |
+
+한 코드에 여러 기록(분할 조각)이 있으면 대표는 조각 번호가 가장 작고 출처 줄이 가장 앞선 기록이다.
+
+### 3.2 그래프·MCP
+
+- 검색 색인에 `files(id, file)` 표를 더한다(메모리 SQLite, 기록 추가·수정·삭제 시 `segments`와 같은 경로로 갱신). 운영 데이터·색인 형식 변경 없음.
+- `Knowledge.suggest_links(space, id, limit=10)`: 삭제된 기록이면 오류. 같은 파일의 현재 기록을 읽고, 기존 나가는 LINK를 제외해 `relations.suggest` 호출. 응답 `{id, revision, source, file, candidates:[{relation, target:{id, revision, subject, source}, evidence:[{sentence, basis}]}]}`. `limit` 1..20.
+- MCP `knowledge_suggest_links(space, id, limit=10)` 읽기 전용. 승인·취소는 기존 `knowledge_link`/`knowledge_unlink`(방향: 근거 기록 → 대상), 감사는 기존 `knowledge_audit`.
+
+### 3.3 테스트 시나리오
+
+| # | 계층 | 시나리오 | 기대 |
+|---|---|---|---|
+| T1 | 단위 `test_relations.py` | 코드 추출(대시·`판정` 포함, 코드 아님), 파일 추출 3형식 | 표대로 |
+| T2 | 단위 | 언급 경계: `A-BF`, `N의`, `N·P·Q`, `IK`(형제 아님) | 표대로 |
+| T3 | 단위 | Q 합성 본문 → O·P `Explains`, N `ComparedWith`·`BuildsOn`, 근거 성격 측정/판단 구분 | 후보·근거 일치 |
+| T4 | 단위 | R(언급 없음) → 후보 없음. 자기 코드·이미 연결된 쌍 제외, 조각 대표 선택, limit | 표대로 |
+| T5 | 격리 DB `test_relations_db.py` | Q 후보에 양쪽 ID·revision·출처·근거 포함, 다른 문서의 N 제외 | 일치 |
+| T6 | 격리 DB | 승인 2회 → LINK 1개·감사 1건, 재추천에서 제외, `neighbors(Q)`에 O·P·N | 일치 |
+| T7 | 격리 DB | 취소 → 감사 link/unlink 순서·방향 일치, 다시 추천. 대상 삭제 시 후보 제외, 삭제된 기록 조회는 오류 | 일치 |
+| T8 | MCP `test_live.py` | `knowledge_suggest_links` 응답 계약 | 후보 반환 |
+| L1 | 라이브 | 개발 서버에 합성 보고서 등록 → `kg` CLI로 후보 조회 → 승인 → 이웃 확인 → 취소 → 감사 확인. 운영은 Q 후보 조회만(읽기) | 기대대로 |
