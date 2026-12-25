@@ -64,5 +64,20 @@ class Proxy(unittest.TestCase):
         )
 
 
+class Runner(unittest.TestCase):
+    def test_r1_read_before_reword(self):
+        sys.path.insert(0, str(Path(__file__).parent / "eval" / "wo09b"))
+        try:
+            run = importlib.import_module("run")
+        finally:
+            sys.path.pop(0)
+        s, r = {"tool": "knowledge_search"}, {"tool": "knowledge_read"}
+        refused = {"tool": "knowledge_read", "error": "limit"}
+        self.assertIsNone(run.read_before_reword([s, r]))
+        self.assertFalse(run.read_before_reword([s, refused, s]))
+        self.assertTrue(run.read_before_reword([s, r, s, s]))
+        self.assertEqual(run.skill_name(Path(__file__).parent / "skills" / "knowledge" / "SKILL.md"), "knowledge")
+
+
 if __name__ == "__main__":
     unittest.main()

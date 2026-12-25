@@ -49,8 +49,22 @@ SCHEMA = {
 PROMPT = """질문: {q}
 검색 가능한 공간: {spaces}
 
-knowledge-recall 스킬의 절차를 따라 kb 도구로 근거를 찾고 한국어로 답한 뒤 yield로 결과를 제출하라.
+{skill} 스킬의 절차를 따라 kb 도구로 근거를 찾고 한국어로 답한 뒤 yield로 결과를 제출하라.
 evidence에는 실제로 읽은 기록의 id·revision과 원문 그대로의 짧은 인용만 넣는다."""
+
+
+def skill_name(path):
+    return next(line.split(":", 1)[1].strip() for line in Path(path).read_text().splitlines()
+                if line.startswith("name:"))
+
+
+def read_before_reword(calls):
+    """True when a record was read between the first and the second search (None: one search)."""
+    tools = [c["tool"] for c in calls if c.get("error") != "limit"]
+    searches = [i for i, t in enumerate(tools) if t == "knowledge_search"]
+    if len(searches) < 2:
+        return None
+    return "knowledge_read" in tools[searches[0] + 1 : searches[1]]
 
 
 def session(item, args):
@@ -67,10 +81,10 @@ def session(item, args):
         }}}))
         command = [
             "omp", "-p", "--no-session", "--no-rules", "--no-context-files", "--no-skills", "--no-lsp",
-            "--no-extensions", "--skill", str(HERE / "SKILL.md"), "--only-mcp", "kb", "--tools", "",
+            "--no-extensions", "--skill", str(args.skill), "--only-mcp", "kb", "--tools", "",
             "--max-cost", str(args.max_cost), "--max-time", args.max_time, "--thinking", args.thinking,
             "--mode", "json", "--output-schema", json.dumps(SCHEMA),
-            PROMPT.format(q=item["q"], spaces=", ".join(item["spaces"])),
+            PROMPT.format(q=item["q"], spaces=", ".join(item["spaces"]), skill=skill_name(args.skill)),
         ]
         start = time.perf_counter()
         proc = subprocess.run(command, cwd=tmp, capture_output=True, text=True, timeout=900)
@@ -112,6 +126,7 @@ def score(item, run):
         reads=counts.get("read", 0),
         relations=counts.get("neighbors", 0) + counts.get("suggest_links", 0),
         refused=sum(c.get("error") == "limit" for c in run["calls"]),
+        read_before_reword=read_before_reword(run["calls"]),
         bytes=sum(c.get("bytes", 0) for c in run["calls"]),
         first_search_hit=any(
             gold_hit(dict(id=i, revision=r), {"gold": item.get("gold", [])})
@@ -128,17 +143,21 @@ def main():
     p.add_argument("--max-cost", type=float, default=1.0)
     p.add_argument("--max-time", default="10m")
     p.add_argument("--thinking", default="low")
+    p.add_argument("--skill", type=Path, default=HERE / "SKILL.md", help="skill file injected into every session")
+    p.add_argument("--repeat", type=int, default=1, help="independent sessions per question")
     a = p.parse_args()
     path, name = a.set.split(":")
     items = json.loads(Path(path).read_text())[name]
     rows = []
-    for item in items:
-        run = session(item, a)
-        rows.append(dict(q=item["q"], gold=item.get("gold"), **score(item, run), run=run))
-        print(json.dumps({k: v for k, v in rows[-1].items() if k not in ("run", "gold")}, ensure_ascii=False),
-              f"cost={run['cost']} s={run['seconds']}", flush=True)
+    for round_ in range(1, a.repeat + 1):
+        for item in items:
+            run = session(item, a)
+            rows.append(dict(round=round_, q=item["q"], gold=item.get("gold"), **score(item, run), run=run))
+            print(json.dumps({k: v for k, v in rows[-1].items() if k not in ("run", "gold")}, ensure_ascii=False),
+                  f"cost={run['cost']} s={run['seconds']}", flush=True)
     totals = dict(
-        questions=len(rows), evidence_found=sum(r["evidence_found"] for r in rows),
+        sessions=len(rows),
+        evidence_found={r: sum(x["evidence_found"] for x in rows if x["round"] == r) for r in range(1, a.repeat + 1)},
         first_search_hit=sum(r["first_search_hit"] for r in rows),
         cost=round(sum(r["run"]["cost"] for r in rows), 4), tokens=sum(r["run"]["tokens"] for r in rows),
         seconds=[r["run"]["seconds"] for r in rows],
