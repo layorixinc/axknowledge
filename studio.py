@@ -41,6 +41,11 @@ class Feed:
         return {"cursor": self.cursor}
 
 
+def page(offset, limit):
+    if not 0 <= offset <= 1000000 or not 1 <= limit <= 50:
+        raise ValueError("Invalid page")
+
+
 def summary(row):
     cid, rev, body = row
     data = json.loads(body)
@@ -63,6 +68,7 @@ class Studio:
             for k, v in {
                 **tools,
                 "neighbors": self.neighbors,
+                "entity": self.entity,
                 "browse": self.browse,
                 "search": self.search,
             }.items()
@@ -95,15 +101,32 @@ class Studio:
             reason=data.get("reason"),
         )
 
-    def neighborhood(self, space, cid, offset, limit):
+    def summaries(self, g, ids):
+        if not ids:
+            return []
+        rows = g.ro_query(
+            CURRENT + " AND c.id IN $ids RETURN c.id,v.rev,v.body", {"ids": list(ids)}
+        ).result_set
+        return list(map(summary, rows))
+
+    def neighborhood(self, space, cid, offset, limit, link_offset):
         with self.store.locks[space]:
             g = self.store.graph(space)
             if self.store.read(space, cid)["deleted"]:
-                return dict(links=[], shared_entities=[], nodes=[], more=False)
+                return dict(
+                    center=None,
+                    links=[],
+                    links_more=False,
+                    shared_entities=[],
+                    nodes=[],
+                    more=False,
+                )
             links = g.ro_query(
                 """MATCH (a:Claim {id:$id})-[l:LINK]-(b:Claim)-[:HAS]->(y:Version)
-                WHERE b.rev=y.rev AND NOT y.deleted RETURN startNode(l).id,l.relation,endNode(l).id ORDER BY l.relation,b.id""",
-                {"id": cid},
+                WHERE b.rev=y.rev AND NOT y.deleted
+                WITH startNode(l).id AS s, l.relation AS r, endNode(l).id AS t
+                RETURN s,r,t ORDER BY r,s,t SKIP $offset LIMIT $n""",
+                dict(id=cid, offset=link_offset, n=limit + 1),
             ).result_set
             shared = g.ro_query(
                 """MATCH (a:Claim {id:$id})-[:HAS]->(x)-[:SUBJECT|OBJECT]->(e:Entity)<-[:SUBJECT|OBJECT]-(y)<-[:HAS]-(b:Claim)
@@ -112,29 +135,50 @@ class Studio:
                 dict(id=cid, offset=offset, n=limit + 1),
             ).result_set
             ids = {b for _, b, _ in shared[:limit]} | {
-                b if a == cid else a for a, _, b in links
+                b if a == cid else a for a, _, b in links[:limit]
             }
-            rows = (
-                g.ro_query(
-                    CURRENT + " AND c.id IN $ids RETURN c.id,v.rev,v.body",
-                    {"ids": list(ids)},
-                ).result_set
-                if ids
-                else []
-            )
+            nodes = self.summaries(g, ids | {cid})
             return dict(
-                links=[dict(id=a, relation=r, target_id=b) for a, r, b in links],
+                center=next((n for n in nodes if n["id"] == cid), None),
+                links=[dict(id=a, relation=r, target_id=b) for a, r, b in links[:limit]],
+                links_more=len(links) > limit,
                 shared_entities=[
                     dict(entity=e, id=b, relation=r) for e, b, r in shared[:limit]
                 ],
-                nodes=list(map(summary, rows)),
+                nodes=[n for n in nodes if n["id"] != cid],
                 more=len(shared) > limit,
             )
 
-    async def neighbors(self, space: str, id: str, offset: int = 0, limit: int = 20):
-        if not 0 <= offset <= 1000000 or not 1 <= limit <= 50:
-            raise ValueError("Invalid page")
-        return await asyncio.to_thread(self.neighborhood, space, id, offset, limit)
+    async def neighbors(
+        self, space: str, id: str, offset: int = 0, limit: int = 20, link_offset: int = 0
+    ):
+        page(offset, limit)
+        page(link_offset, limit)
+        return await asyncio.to_thread(
+            self.neighborhood, space, id, offset, limit, link_offset
+        )
+
+    def members(self, space, name, offset, limit):
+        with self.store.locks[space]:
+            g = self.store.graph(space)
+            rows = g.ro_query(
+                """MATCH (:Entity {name:$name})<-[:SUBJECT|OBJECT]-(y:Version)<-[:HAS]-(b:Claim)
+                WHERE b.rev=y.rev AND NOT y.deleted
+                RETURN DISTINCT b.id,y.relation ORDER BY b.id SKIP $offset LIMIT $n""",
+                dict(name=name, offset=offset, n=limit + 1),
+            ).result_set
+            claims = [dict(id=b, relation=r) for b, r in rows[:limit]]
+            return dict(
+                claims=claims,
+                nodes=self.summaries(g, {c["id"] for c in claims}),
+                more=len(rows) > limit,
+            )
+
+    async def entity(self, space: str, name: str, offset: int = 0, limit: int = 20):
+        page(offset, limit)
+        if not 1 <= len(name) <= 512:
+            raise ValueError("Invalid entity name")
+        return await asyncio.to_thread(self.members, space, name, offset, limit)
 
     async def api(self, scope, receive, send):
         req = Request(scope, receive)

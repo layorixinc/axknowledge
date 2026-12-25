@@ -36,3 +36,4 @@ def seed(store):
     ]
     for a, b in zip(steps, steps[1:]):
         store.link("gamestudio", a, "다음", b)
+    return dict(walk=walk, hub=hub, steps=steps)
