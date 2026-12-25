@@ -31,7 +31,7 @@ cd ~/PROJECTS/knowledgestudio
 .venv/bin/python dev.py serve
 ```
 
-`http://127.0.0.1:18743/`을 연다. 콘솔의 `temporary token file` 경로를 로컬에서 열어 값을 로그인 입력란에 붙인다. 같은 디렉터리의 `studio-reader`는 읽기 전용이다. 값을 대화나 화면 캡처에 남기지 않는다. `gamestudio`에서 `보행`을 검색하고 관계 노드, 편집 및 변경 기록을 확인한다. `project:demo`는 비어 있다. **Ctrl+C로 종료하면 개발 데이터·토큰·컨테이너가 사라진다.** 코드 변경 후에는 종료하고 다시 시작한다. 운영 주소와 다르며 기본값은 이 PC에서만 접속된다. 다른 PC에서 접속하려면 위 `--lan`을 사용한다.
+`http://127.0.0.1:18743/`을 연다. 콘솔의 `temporary token file` 경로를 로컬에서 열어 값을 로그인 입력란에 붙인다. 같은 디렉터리의 `studio-reader`는 읽기 전용이다. 값을 대화나 화면 캡처에 남기지 않는다. `gamestudio`에서 `보행`을 검색하고 관계 노드, 편집 및 변경 기록을 확인한다. 그래프 확장(KG-41)은 `전투 시스템 턴제`(직접 연결 45개 허브)와 `월드 맵`(5단계 체인)으로 확인한다. 그래프 노드를 누르면 열고 이웃을 펼치며, `더 보기`·`접기`·`중심으로`를 쓴다. 데모 데이터는 `seed_demo.py`. `project:demo`는 비어 있다. **Ctrl+C로 종료하면 개발 데이터·토큰·컨테이너가 사라진다.** 코드 변경 후에는 종료하고 다시 시작한다. 운영 주소와 다르며 기본값은 이 PC에서만 접속된다. 다른 PC에서 접속하려면 위 `--lan`을 사용한다.
 
 ## 새 환경 준비
 
@@ -49,7 +49,8 @@ npm --prefix web ci --no-audit --no-fund
 빠른 확인:
 
 ```bash
-.venv/bin/python -m unittest test_search test_capacity test_flight
+.venv/bin/python -m unittest test_search test_capacity test_flight test_graph_expand
+npm --prefix web run unit
 npm --prefix web run build
 ```
 
@@ -57,4 +58,4 @@ npm --prefix web run build
 
 다른 에이전트에 전달할 첫 요청 예시:
 
-> Knowledge Studio의 HANDOFF.md와 README.md를 보고 KG-38 상태에서 이어가자. 운영 서버는 그대로 두고 로컬 격리 환경에서 다음 요구사항을 구현·검증해 줘.
+> Knowledge Studio의 HANDOFF.md와 README.md를 보고 KG-41 상태에서 이어가자. 운영 서버는 그대로 두고 로컬 격리 환경에서 다음 요구사항을 구현·검증해 줘.

@@ -1,8 +1,8 @@
-# Knowledge Studio 인수인계 · KG-38 기준
+# Knowledge Studio 인수인계 · KG-41 기준 (KG-38 인계 + 개발본 진행)
 
 ## 먼저 구분할 것
 
-이 폴더는 다음 에이전트가 수정할 독립 개발본이다. `~/PROJECTS/knowledge-service`의 KG-38 원본 57개 파일을 복사했다. `upstream.sha256`은 인수 시점의 상대 경로와 SHA-256이다. 새 개발본은 자동 배포되지 않는다. 기존 systemd·CLI·OMP·DB와 LAN 서비스는 이전 경로를 계속 사용한다. 소스 동기화나 Git 원격은 구성하지 않았다. 시작은 README.md, 작업 규칙은 AGENTS.md 참조.
+이 폴더는 다음 에이전트가 수정할 독립 개발본이다. `~/PROJECTS/knowledge-service`의 KG-38 원본 57개 파일을 복사했다. `upstream.sha256`은 인수 시점의 상대 경로와 SHA-256이다. 새 개발본은 자동 배포되지 않는다. 기존 systemd·CLI·OMP·DB와 LAN 서비스는 이전 경로를 계속 사용한다. 이 폴더는 Git 저장소(`main`, 원격 없음)이며 첫 커밋 `KG-38 인계 기준선`이 인계 시점 상태다. 소스 동기화는 구성하지 않았다. 시작은 README.md, 작업 규칙은 AGENTS.md, 과제별 기획·설계·검증 기록은 `docs/` 참조.
 
 목표: 개인 메모, 개발 지식, 게임 프로젝트별 실험·판단과 근거를 여러 PC의 에이전트와 사람이 공유하되 공간별 권한과 수정 이력을 지키는 것. Graphify 로컬 소스 분석, 과거 Graphiti 실험, 별도 Storage MCP는 이 서비스와 다르다. Knowledge의 현재 쓰기·검색 경로는 Graphiti 서버를 필요로 하지 않는다. Storage는 유료 검색 자격 조회에만 필요하다. 개발용 데이터에 실제 계정·운영 DB를 복제할 이유가 없다.
 
@@ -23,11 +23,12 @@
 | 수집·복구 | `import_studio.py` → `migrate.py` 초기 이관, `incremental.py` 변경분 처리와 수동 변경 보호, `backup.py` 그래프와 벡터 스냅샷·격리 복구. `bench_jev.py`, `bench_hybrid.py`, JSON들은 이전 평가용이며 원본 운영 스냅샷·외부 비용이 필요한 실험은 일반 테스트가 아니다. |
 | 동시성 · KG-31~34 | `server.py`의 인증·ContextVar·공간별 쓰기 직렬화·취소 보호, `capacity.py` 요청 상한, `hybrid.py` 동일 요청 병합·5분 캐시·세대 무효화. `kg metrics`는 관리자용 프로세스 통계. `kg audit -s SPACE`와 history로 작성자 조회. principal·접속 IP와 자기신고 라벨을 구분한다. |
 | 웹 · KG-35~38 | `web/src/main.tsx` 로그인·공간·검색·휴지통·변경 구독, `GraphPanel.tsx` Cytoscape 탐색/연결·해제, `EditorPanel.tsx` 본문·이력·복원·충돌 비교, `types.ts` 공통 계약. `web/package-lock.json` 고정. `studio.py`는 ASGI 어댑터, 빌드한 `web/dist`를 `server.py`와 같은 포트에서 제공한다. |
+| 그래프 점진 확장 · KG-41 | [docs/KG-41-graph-expand.md](docs/KG-41-graph-expand.md). `studio.py` `neighbors`(직접 LINK 페이지 `link_offset`·`links_more`, 중심 요약 `center`)와 `entity`(엔티티 공유 지식 페이지). `web/src/graphModel.ts` 소유권 기반 누적 모델(펼치기·더 보기·접기 연쇄·노드 상한 300·변경 알림 재생), `graphLayout.ts` 충돌 없는 고리 배치, `graphStyle.ts`/`GraphLegend.tsx` 스타일·범례. `main.tsx`의 그래프 루트는 목록·개요 그래프·새 지식에서만 바뀐다. MCP `knowledge_neighbors`는 바꾸지 않았다. 테스트 `test_graph_expand.py`, `npm --prefix web run unit`. 개발 데모 시드 `seed_demo.py`. |
 
 ## 요청 흐름과 변경 시 주의점
 
 - LAN 접근은 `KG_HOST:KG_PORT`에 해당하는 정확한 Host와 HTTP Origin을 사용한다. 정적 화면은 로그인 전에 접근 가능하지만 데이터는 Bearer 필요. `/mcp`는 Origin을 거부한다. 브라우저는 같은 출처의 `/api/<method>`에 POST JSON으로 요청한다. 인증 토큰은 탭 메모리에만 유지한다. localhost 별칭이나 별도 Vite 포트로 접속하면 Origin 검사가 맞지 않는다.
-- `spaces` → name/writable/cursor 목록. `browse` → 최신 또는 삭제본 25개씩. `search` → 단일 공간 최대 50개 요약. `neighbors` → 공유 관계 20개씩과 직접 링크 및 관련 노드. `read`는 전체 본문 최대 12,000자. `write/update/delete/history/restore/link/unlink/audit`는 기존 서비스 도구를 사용한다. CLI/MCP와 웹 검색 기본 모드가 다르다(웹 local, MCP auto).
+- `spaces` → name/writable/cursor 목록. `browse` → 최신 또는 삭제본 25개씩. `search` → 단일 공간 최대 50개 요약. `neighbors` → 공유 관계(`offset`)와 직접 LINK(`link_offset`) 각 20개씩, 중심 요약 `center`(삭제 시 `null`)와 관련 노드. `entity` → 엔티티를 주체·대상으로 쓰는 활성 지식 20개씩. `read`는 전체 본문 최대 12,000자. `write/update/delete/history/restore/link/unlink/audit`는 기존 서비스 도구를 사용한다. CLI/MCP와 웹 검색 기본 모드가 다르다(웹 local, MCP auto).
 - `server.mutate`에서 커밋 후 인덱스·캐시 세대를 변경하고 공간별 Feed에 알린다. `changes`는 최대 15초 대기하는 롱폴링이다. 폴링 중 변경 시 즉시 응답하고 새 cursor로 재구독한다. 다중 워커 간 공유 이벤트 버스는 없다. 편집 중 다른 클라이언트가 저장하면 초안을 유지한다. 오래된 버전 저장은 409, 권한 부족은 403, 인증 실패는 401, 과부하는 429. 클라이언트에서 임의로 최신 revision을 붙여 재시도하지 않는다.
 - KG-35 조사 당시 gamestudio 활성 Claim 17,522건, Entity 18,026개, 직접 LINK 0개였다. 현재 수치로 간주하지 말 것. 대량 조회는 10,000행 제한을 만났으므로 ID 정렬·페이지 처리·중복 및 누락 검사가 필요하다. `evidence/kg35-renderers.png`는 좌 Cytoscape.js, 우 Sigma.js, 위 150개 노드, 아래 전체 익명화 연결 구조. `evidence/kg38-studio.png`는 당시 운영 화면 예시다. 전체 렌더보다 검색·이웃 중심 탐색을 택했다. FalkorDB Browser가 직접 DB를 수정하면 서비스 이력·인덱스·권한을 우회한다.
 
@@ -41,6 +42,6 @@
 
 ## 다음 세션의 후보 (미구현, 사용자 지시 후 진행)
 
-1. 실제 사용 피드백 우선. 큰 허브에서 그래프 라벨 가독성, 많은 직접 링크 페이지 처리, 네트워크 단절 후 재접속과 초안 보호를 확인한다.
+1. 실제 사용 피드백 우선. 큰 허브에서 그래프 라벨 가독성(KG-41 이후에도 노드가 많으면 전체 맞춤 화면 라벨이 작다), 운영 규모 허브의 응답 시간·300노드 렌더 성능, 네트워크 단절 후 재접속과 초안 보호를 확인한다. 직접 LINK 페이지 처리는 KG-41에서 완료.
 2. KG-39 의미 중복·모순 후보 판정: 기존 `remember`의 단일값 충돌과 구분. 출처·버전·근거 문장을 나란히 제시하고 오탐·미탐을 평가한다. 자동 덮어쓰기 금지.
 3. KG-40 기존 지식의 관계 추천: 공유 엔티티와 직접 LINK를 혼동하지 않는다. 상위 후보만 제안하고 승인·멱등성·취소·감사 기록을 검증한다. 운영 대량 변경이나 유료 호출은 별도 합의한다.
