@@ -1,6 +1,6 @@
 # WO-07 실험 간 근거 있는 관계 추천 (KG-40 연계)
 
-상태: 기획 확정 · 에셋 완료 · 설계 확정 · 구현 미착수 · 라이브 검증 미착수
+상태: 기획 확정 · 에셋 완료 · 설계 확정 · 구현 완료 · 라이브 검증 완료(개발) · 운영 반영 승인 대기
 
 ## 1. 기획
 
@@ -75,3 +75,20 @@
 | T7 | 격리 DB | 취소 → 감사 link/unlink 순서·방향 일치, 다시 추천. 대상 삭제 시 후보 제외, 삭제된 기록 조회는 오류 | 일치 |
 | T8 | MCP `test_live.py` | `knowledge_suggest_links` 응답 계약 | 후보 반환 |
 | L1 | 라이브 | 개발 서버에 합성 보고서 등록 → `kg` CLI로 후보 조회 → 승인 → 이웃 확인 → 취소 → 감사 확인. 운영은 Q 후보 조회만(읽기) | 기대대로 |
+
+## 4. 검증 결과 (2026-12-25)
+
+| 시나리오 | 결과 | 근거 |
+|---|---|---|
+| T1–T4 | 통과 | `test_relations` 11 |
+| T5–T7 | 통과 | `test_relations_db` 4 (테스트마다 새 격리 FalkorDB) |
+| T8 | 통과 | `test_live` 안의 `knowledge_suggest_links` 계약·limit 오류 |
+| 회귀 | 통과 | `dev.py verify` 종료 0: unittest 92 OK, MCP 흐름, 50 클라이언트, 브라우저 PASS |
+| L1 개발 | 통과 | 개발 서버(LAN 18743)에 합성 보고서 7건 등록 후 `kg` CLI: 후보 P·ComparedWith(근거 text·judgment·measurement), P·Explains, O·Explains, N·ComparedWith, N·BuildsOn → `Explains→O` 2회·`ComparedWith→N` 승인 → `neighbors(Q)`에 Q→N, Q→O 두 링크 → 재추천에서 두 쌍 제외 → `Explains→O` 취소 → 감사 link·link·unlink 3건(중복 승인은 1건) → O 다시 추천 |
+| L1 운영(읽기) | 확인 | 개발 코드로 운영 DB를 읽기만 함, 링크 생성 없음. Q 절(`821e92f7`): N·BuildsOn(근거 3), P·Explains("[P 원인 대조]", "O·P의 외곽 오차 최소화 과정에서 옷깃·벨트가 찌그러졌다"), P·BuildsOn, O·Explains, N·ComparedWith·P·ComparedWith("N·P·Q 순이다"). Q 2조각(`b0dfb16c`): P·ComparedWith(측정 "IoU는 P 90.19%→Q 86.64%"). 첫 호출은 색인 생성 포함 5.9s, 이후 7ms |
+
+### 남은 점
+
+- 관계 종류는 문장 단서 규칙이라 틀릴 수 있다. 예: 운영 Q의 "P에서 몸통만 N의 고정 형태로 바꾸면 … 겹침이 부족해진다"는 시험 결과지만 `고정` 때문에 BuildsOn으로 제안된다. 그래서 자동 생성 없이 근거를 읽고 승인하는 구조다.
+- 같은 문서 안 절 코드 언급만 본다. 문서 간 관계, 코드 없는 제목의 기록은 후보가 없다(운영에서는 `Spine-A-BF.md`의 89건이 대상).
+- 운영 반영은 승인 후 별도 진행한다(`relations.py`, `segments.py`, `graph.py`, `server.py`, 스킬 문서; 데이터·색인 형식 변경 없음, 재시작만 필요). 운영 링크 생성은 에이전트가 건별 승인 후에만 한다.
