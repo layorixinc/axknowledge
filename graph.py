@@ -5,7 +5,10 @@ import sqlite3
 import threading
 from collections import defaultdict
 from contextvars import ContextVar
-from retrieval import asks_cause, words, expand, candidates, identifiers, matched_words, query_words, rank
+from retrieval import (
+    CAUSE_TEXT, VERSION, asks_cause, candidates, expand, identifiers, matched_words, query_words, rank, short,
+    shorten, words,
+)
 from dedupe import group
 from errors import Conflict, Deleted, NotFound
 from relations import suggest
@@ -21,6 +24,11 @@ SPACE = re.compile(r"[a-z][a-z0-9_-]{0,63}(?::[a-z0-9][a-z0-9_-]{0,63})?")
 PREFIX = "knowledge:v1:"
 actor = ContextVar("actor", default=None)
 CURRENT = "MATCH (c:Claim)-[:HAS]->(v:Version) WHERE v.rev=c.rev AND NOT v.deleted "
+# Index tokens are already split by `words()`; "." remains only inside versions such as 4.8.
+FTS = (
+    "CREATE VIRTUAL TABLE docs USING fts5(id UNINDEXED,rel UNINDEXED,title,body,source,"
+    "tokenize=\"unicode61 tokenchars '.'\")"
+)
 
 
 def claim_rows(graph, query):
@@ -83,10 +91,14 @@ def unpack(space, row):
     )
 
 
-def tokens(text):
+def tokens(text, parts=True):
     for word in words(text):
         yield word
-        if len(word) > 2 and "가" <= word[0] <= "힣":
+        if VERSION.fullmatch(word):
+            # Documents also index a version's numbers; a query asks for the whole version.
+            if parts:
+                yield from word.split(".")
+        elif len(word) > 2 and "가" <= word[0] <= "힣":
             yield from (word[i : i + 2] for i in range(len(word) - 1))
 
 
@@ -386,9 +398,7 @@ class Knowledge:
         first use and dropped on any change. Keys are "<id>@<revision>"."""
         if space not in self.pasts:
             idx = sqlite3.connect(":memory:", check_same_thread=False)
-            idx.execute(
-                "CREATE VIRTUAL TABLE docs USING fts5(id UNINDEXED,rel UNINDEXED,title,body,source)"
-            )
+            idx.execute(FTS)
             rows = {}
             for cid, rev, at, body, current in self.graph(space).ro_query(
                 """MATCH (c:Claim)-[:HAS]->(cur:Version), (c)-[:HAS]->(v:Version)
@@ -401,12 +411,27 @@ class Knowledge:
             self.pasts[space] = (idx, rows)
         return self.pasts[space]
 
+    @staticmethod
+    def _nearby(idx, seeds, reach=2):
+        """Chunks of the same document version within `reach` of each seed chunk, mapped to the
+        first (best-ranked) seed they neighbour."""
+        found = {}
+        for cid in seeds:
+            row = idx.execute("SELECT document, version, idx FROM segments WHERE id=?", (cid,)).fetchone()
+            if row:
+                document, version, at = row
+                for (other,) in idx.execute(
+                    "SELECT id FROM segments WHERE document=? AND version=? AND idx BETWEEN ? AND ?",
+                    (document, version, at - reach, at + reach),
+                ):
+                    if other not in seeds:
+                        found.setdefault(other, cid)
+        return found
+
     def index(self, space):
         if space not in self.indexes:
             idx = sqlite3.connect(":memory:", check_same_thread=False)
-            idx.execute(
-                "CREATE VIRTUAL TABLE docs USING fts5(id UNINDEXED,rel UNINDEXED,title,body,source)"
-            )
+            idx.execute(FTS)
             idx.execute(
                 "CREATE TABLE segments(id TEXT PRIMARY KEY, document TEXT, version TEXT, idx INTEGER)"
             )
@@ -446,8 +471,7 @@ class Knowledge:
         if revisions not in ("current", "all"):
             raise ValueError("revisions must be current or all")
         query_list = list(dict.fromkeys(query_words(query)))
-        terms = list(dict.fromkeys(t for w in query_list for t in tokens(w)))
-        if not terms:
+        if not any(True for w in query_list for _ in tokens(w)):
             raise ValueError("Expected searchable text (1..400 chars) and limit 1..50")
         cause = asks_cause(query)
         hits = []
@@ -469,7 +493,12 @@ class Knowledge:
                         "SELECT count(*) FROM docs WHERE docs MATCH ?", ('"' + word + '"',)
                     ).fetchone()[0]
 
-                codes = identifiers(query_list, df, total)
+                # WO-12: whether "뼈가" is asked as "뼈" depends on the words this index knows.
+                asked = list(dict.fromkeys(shorten(w, df) for w in query_list))
+                terms = list(
+                    dict.fromkeys(t for w in asked for t in ([w] if short(w) else tokens(w, parts=False)))
+                )
+                codes = identifiers(asked, df, total)
                 priors, direct = candidates(idx, terms, groups, intent, relation, limit, codes)
                 if revisions == "all":
                     pidx, past = self.past_index(space)
@@ -479,11 +508,11 @@ class Knowledge:
                 for key, (prior, (cid, rev, at, body, current)) in old.items():
                     d = unpack(space, (cid, rev, False, at, body))
                     present = set(tokens(" ".join(d[k] for k in FIELDS)))
-                    d["matched"] = matched_words(query_list, present, groups)
-                    d["unmatched"] = [w for w in query_list if w not in d["matched"]]
+                    d["matched"] = matched_words(asked, present, groups)
+                    d["unmatched"] = [w for w in asked if w not in d["matched"]]
                     d.update(superseded=True, current_revision=current)
                     # A current version that matches as well ranks ahead of its past text.
-                    score = 0.9 * rank(d, present, terms, groups, intent, prior, cause, query_list, codes)
+                    score = 0.9 * rank(d, present, terms, groups, intent, prior, cause, asked, codes)
                     d["score"] = round(score, 3)
                     hits.append((score, d))
             if not priors:
@@ -500,8 +529,8 @@ class Knowledge:
                     d = unpack(space, row)
                     present = set(tokens(" ".join(d[k] for k in FIELDS)))
                     # WO-09: let the consumer see which asked words this result contains.
-                    d["matched"] = matched_words(query_list, present, groups)
-                    d["unmatched"] = [w for w in query_list if w not in d["matched"]]
+                    d["matched"] = matched_words(asked, present, groups)
+                    d["unmatched"] = [w for w in asked if w not in d["matched"]]
                     yield (
                         d["id"],
                         (
@@ -513,7 +542,7 @@ class Knowledge:
                                 intent,
                                 priors.get(d["id"], 0),
                                 cause,
-                                query_list,
+                                asked,
                                 codes,
                             ),
                             d,
@@ -528,10 +557,26 @@ class Knowledge:
             missing = [cid for cid in related if cid not in pool]
             if missing:
                 pool.update(fetch(missing))
+            nearby = {}
+            if cause:
+                # WO-12: a cause question meets the symptom first; the explanation often sits in
+                # a neighbouring chunk of the same document without the symptom's words. A chunk
+                # that states a cause next to a symptom seed ranks just below that seed.
+                with self.locks[space]:
+                    nearby = self._nearby(self.index(space), seeds)
+                missing = [cid for cid in nearby if cid not in pool]
+                if missing:
+                    pool.update(fetch(missing))
+                nearby = {
+                    cid: 0.8 * pool[seed][0]
+                    for cid, seed in nearby.items()
+                    if cid in pool and CAUSE_TEXT.search(pool[cid][1]["fact"])
+                }
             for cid, (score, d) in pool.items():
                 # Keep direct evidence ahead of incidental one-hop matches.
-                if cid not in direct and direct and not intent and len(terms) > 3:
+                if cid not in direct and cid not in nearby and direct and not intent and len(terms) > 3:
                     score *= 0.45
+                score = max(score, nearby.get(cid, 0))
                 score += related.get(cid, 0)
                 d["score"] = round(score, 3)
                 hits.append((score, d))

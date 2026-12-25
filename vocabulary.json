@@ -704,5 +704,16 @@
     "openpose",
     "skeleton guide",
     "pose guide"
+  ],
+  "motion:wobble": [
+    "울렁",
+    "출렁",
+    "wobble"
+  ],
+  "rank:top": [
+    "베스트",
+    "상위",
+    "top",
+    "best"
   ]
 }

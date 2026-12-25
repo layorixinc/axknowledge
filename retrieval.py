@@ -6,23 +6,35 @@ from pathlib import Path
 
 def normalize(text):
     text = unicodedata.normalize("NFKC", text).lower()
-    return re.sub(r"\b([a-z]+)[- ](\d+)", r"\1\2", text)
+    # "nb 3" -> "nb3", but a version stays apart: "godot 4.8" -> "godot", "4.8".
+    return re.sub(r"\b([a-z]+)[- ](\d+)\b(?!\.\d)", r"\1\2", text)
+
+
+# WO-12: a version such as 4.8 or 4.7.2 is one word.
+VERSION = re.compile(r"\d+(?:\.\d+)+")
 
 
 def words(text):
-    return re.findall(r"[가-힣]+|[a-z0-9]+|[^\W\d_a-z가-힣]+", normalize(text))
+    return re.findall(VERSION.pattern + r"|[가-힣]+|[a-z0-9]+|[^\W\d_a-z가-힣]+", normalize(text))
 
 
 # WO-04: query-side Korean normalization. Documents are indexed unchanged (words + bigrams), so a
 # stem such as "몸통" still meets "몸통이" in a document through its bigrams.
 ENDINGS = sorted(
-    "적으로 에서는 으로는 거리던 에서 으로 이었 였지 였던 하던 이던 에게 까지 부터 처럼 보다 하고 이랑 "
-    "던 이 가 은 는 을 를 의 에 로 와 과 도 만".split(),
+    "적으로 에서는 으로는 거리던 거리는 거렸던 에서 으로 이었 였지 였던 하던 이던 에게 까지 부터 처럼 보다 하고 이랑 "
+    "거린 거렸 거려 던 이 가 은 는 을 를 의 에 로 와 과 도 만".split(),
     key=len,
     reverse=True,
 )
 # Request and question wording carries no topic; cause words become an intent instead.
-QUESTION = set("뭐 뭐였지 뭐야 뭔가 무엇 어떤 어떻게 왜 알려줘 있나 인가 대한 관련 이유 원인 때문".split())
+QUESTION = set(
+    "뭐 뭐였지 뭐야 뭔가 무엇 어떤 어떻게 왜 알려줘 있나 인가 대한 관련 이유 원인 때문 "
+    "몇 개 개야 거야 건 거 것 수 있게 그랬어 그랬지 됐어 했어 맞지 맞아".split()
+)
+# WO-12: number words are asked as digits ("베스트 다섯 개" -> "5"), as records write them.
+NUMBERS = dict(zip("하나 둘 셋 넷 다섯 여섯 일곱 여덟 아홉 열".split(), map(str, range(1, 11))))
+# A particle that may follow a one-syllable noun ("뼈가", "본을").
+SHORT_PARTICLES = ("가", "는", "를", "은", "을", "의")
 CAUSE_ASK = re.compile(r"이유|원인|왜|때문")
 CAUSE_TEXT = re.compile(r"원인|때문|탓|과정에서|(?:으)?로 인해")
 
@@ -36,8 +48,32 @@ def stem(word):
 
 
 def query_words(text):
-    stems = [stem(w) for w in words(text)]
+    stems = [NUMBERS.get(w, stem(w)) for w in words(text)]
     return [w for w in stems if w not in QUESTION] or stems
+
+
+class Prefix(str):
+    """A one-syllable noun cut from "뼈가": matched as the start of a word ("뼈대", "뼈를").
+    Other one-syllable query words ("네", "잘") still match only themselves."""
+
+
+def short(word):
+    return isinstance(word, Prefix)
+
+
+def shorten(word, df):
+    """A two-syllable word ending in a particle that the index never saw ("뼈가") is asked
+    as its one-syllable noun. Known words ("평가", "마을") keep their spelling."""
+    if len(word) == 2 and re.fullmatch(r"[가-힣]+", word) and word.endswith(SHORT_PARTICLES) and df(word) == 0:
+        return Prefix(word[0])
+    return word
+
+
+def has(present, token):
+    """`token` is among a document's index tokens (a one-syllable noun as a word prefix)."""
+    if token in present:
+        return True
+    return short(token) and any(t.startswith(token) for t in present)
 
 
 def asks_cause(text):
@@ -59,6 +95,8 @@ def identifiers(query, df, total):
 
 def needed(word):
     """Index tokens a document needs to contain `word` (long Hangul words match by their bigrams)."""
+    if short(word):
+        return [word]
     if len(word) > 2 and "가" <= word[0] <= "힣":
         return [word[i : i + 2] for i in range(len(word) - 1)]
     return [word]
@@ -68,7 +106,7 @@ def matched_words(query, present, groups):
     """Query words a document contains, literally or through an alias of their concept group."""
 
     def satisfied(word):
-        if all(t in present for t in needed(word)):
+        if all(has(present, t) for t in needed(word)):
             return True
         return any(
             any(word in a for a in aliases) and any(p and all(t in present for t in p) for p in aliases)
@@ -128,6 +166,12 @@ INTENTS = [
 ]
 
 
+# WO-12: "고도" is also the Korean word for altitude; it means Godot only next to a version or an
+# engine word.
+GODOT = (("godot",), ("고도",))
+ENGINE = re.compile(r"엔진|빌드|웹|에디터|gdscript|godot|gdextension")
+
+
 def expand(query):
     q = normalize(query)
     intent = next((rel for rel, pattern in INTENTS if re.search(pattern, q)), None)
@@ -136,12 +180,15 @@ def expand(query):
         for k, pattern, aliases in GROUPS
         if (not k.startswith("route:") or intent == "Guides") and pattern.search(q)
     }
+    if "고도" in q and (VERSION.search(q) or ENGINE.search(q)):
+        groups["tool:godot"] = GODOT
     return intent, groups
 
 
 def candidates(idx, terms, groups, intent, relation, limit, codes=()):
     def best(keys, rel):
-        match = " OR ".join('"' + t + '"' for t in sorted(keys) if t)
+        # A one-syllable noun matches words that start with it.
+        match = " OR ".join('"' + t + '"' + ("*" if short(t) else "") for t in sorted(keys) if t)
         if not match:
             return []
         sql = "SELECT id FROM docs WHERE docs MATCH ?"
@@ -192,13 +239,14 @@ def rank(doc, present, terms, groups, intent, prior, cause=False, query=(), code
     if query and not cause:
         coverage = word_coverage(query, present, groups)
     else:
-        coverage = sum(t in present for t in terms) / len(terms)
+        coverage = sum(has(present, t) for t in terms) / len(terms)
     matched = sum(
         key == doc["subject"]
         or any(p and all(t in present for t in p) for p in aliases)
         for key, aliases in groups.items()
     )
-    concept = matched / max(1, len(groups))
+    # Like word coverage, a cause record may omit the symptom's concept (WO-12).
+    concept = min(1.0, matched / max(1, len(groups) - (1 if cause and len(groups) > 1 else 0)))
     if len(groups) == 1 and len(terms) <= 3:
         aliases = next(iter(groups.values()))
         if (terms[0],) in aliases and all(t in terms[0] for t in terms):

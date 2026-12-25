@@ -99,6 +99,7 @@ def sandbox(home, command, lan=None):
                     "test_segments_db",
                     "test_search",
                     "test_search_rank",
+        "test_search_norm",
                     "test_relations",
                     "test_relations_db",
                     "test_errors",
