@@ -49,7 +49,7 @@ SCHEMA = {
 PROMPT = """질문: {q}
 검색 가능한 공간: {spaces}
 
-{skill} 스킬의 절차를 따라 kb 도구로 근거를 찾고 한국어로 답한 뒤 yield로 결과를 제출하라.
+지침에 있는 {skill} 규칙을 따라 kb 도구로 근거를 찾고 한국어로 답한 뒤 yield로 결과를 제출하라.
 evidence에는 실제로 읽은 기록의 id·revision과 원문 그대로의 짧은 인용만 넣는다."""
 
 
@@ -81,7 +81,9 @@ def session(item, args):
         }}}))
         command = [
             "omp", "-p", "--no-session", "--no-rules", "--no-context-files", "--no-skills", "--no-lsp",
-            "--no-extensions", "--skill", str(args.skill), "--only-mcp", "kb", "--tools", "",
+            # `--skill` only lists a skill; without the read tool its body never reaches the model
+            # (checked 2026-12-26), so the skill text is appended to the system prompt instead.
+            "--no-extensions", "--append-system-prompt", str(args.skill), "--only-mcp", "kb", "--tools", "",
             "--max-cost", str(args.max_cost), "--max-time", args.max_time, "--thinking", args.thinking,
             "--mode", "json", "--output-schema", json.dumps(SCHEMA),
             PROMPT.format(q=item["q"], spaces=", ".join(item["spaces"]), skill=skill_name(args.skill)),
