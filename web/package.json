@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build",
+    "unit": "node --test src/*.test.ts",
     "test": "node test.mjs"
   },
   "dependencies": {
