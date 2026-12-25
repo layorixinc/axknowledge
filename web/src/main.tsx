@@ -375,15 +375,23 @@ function Workspace({
                 onClick={() => select(s.id, false, true)}
                 title={`${s.subject} → ${s.target}`}
               >
-                <b>{s.subject}</b>
+                <span className="result-head">
+                  <b>{s.subject}</b>
+                  {s.score !== undefined && (
+                    <em
+                      className="score"
+                      data-testid="score"
+                      title="검색 점수: 이 검색 안에서만 비교할 수 있는 로컬 순위 점수"
+                    >
+                      {s.score.toFixed(2)}
+                    </em>
+                  )}
+                </span>
                 <span>
                   {s.relation} → {s.target}
                 </span>
                 {s.score !== undefined && (
                   <span className="match" data-testid="match">
-                    <em className="score" title="이 검색 안에서만 비교할 수 있는 로컬 순위 점수">
-                      {s.score.toFixed(2)}
-                    </em>
                     {s.superseded && (
                       <em className="past-badge">
                         이전 r{s.revision} · 현재 r{s.current_revision}

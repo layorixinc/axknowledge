@@ -247,17 +247,35 @@ h2 {
   font-size: 12px;
   margin-top: 4px;
 }
-/* WO-09: search score, matched words and past-version marker. */
+/* WO-09: search score pill in the title line, matched words and past-version marker below. */
+.result .result-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  overflow: visible;
+}
+.result .result-head b {
+  flex: 1;
+  min-width: 0;
+}
+.result .score {
+  flex: none;
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: #08796c;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
 .result .match em {
   font-style: normal;
   margin-right: 6px;
   padding: 0 5px;
   border-radius: 4px;
-}
-.result .score {
-  background: #e1f5ef;
-  color: #086e63;
-  font-variant-numeric: tabular-nums;
 }
 .result .match i {
   color: #a06a00;
