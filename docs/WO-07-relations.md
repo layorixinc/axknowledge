@@ -1,6 +1,6 @@
 # WO-07 실험 간 근거 있는 관계 추천 (KG-40 연계)
 
-상태: 기획 확정 · 에셋 완료 · 설계 확정 · 구현 완료 · 라이브 검증 완료(개발) · 운영 반영 승인 대기
+상태: 기획 확정 · 에셋 완료 · 설계 확정 · 구현 완료 · 라이브 검증 완료(개발) · 운영 반영 완료 (2026-12-25)
 
 ## 1. 기획
 
@@ -92,3 +92,17 @@
 - 관계 종류는 문장 단서 규칙이라 틀릴 수 있다. 예: 운영 Q의 "P에서 몸통만 N의 고정 형태로 바꾸면 … 겹침이 부족해진다"는 시험 결과지만 `고정` 때문에 BuildsOn으로 제안된다. 그래서 자동 생성 없이 근거를 읽고 승인하는 구조다.
 - 같은 문서 안 절 코드 언급만 본다. 문서 간 관계, 코드 없는 제목의 기록은 후보가 없다(운영에서는 `Spine-A-BF.md`의 89건이 대상).
 - 운영 반영은 승인 후 별도 진행한다(`relations.py`, `segments.py`, `graph.py`, `server.py`, 스킬 문서; 데이터·색인 형식 변경 없음, 재시작만 필요). 운영 링크 생성은 에이전트가 건별 승인 후에만 한다.
+
+## 운영 반영 (사용자 승인 2026-12-25)
+
+WO-03·04·07을 함께 반영했다.
+
+| 단계 | 결과 |
+|---|---|
+| 사전 점검 | 운영 배포 파일이 직전 배포(`fec51e3`)와 일치, 변경 없음 |
+| 백업 | `knowledge-backup.service` 성공, 스냅샷 `knowledge-20261225T123531700202Z`(공간 26, Claim 17,908, 벡터 17,522), 격리 복구 검증 통과 |
+| 롤백 사본 | `~/.local/share/knowledge-backups/rollback-wo030407-20261225T213608.tar.gz`(교체 전 기존 파일, 0600). 새 파일: `segments.py`, `relations.py`, `remap_legacy.py`, 테스트 5개 |
+| 배포 | `server.py`, `graph.py`, `retrieval.py`, `vocabulary.json`, `import_studio.py`, `incremental.py`, `segments.py`, `relations.py`, `remap_legacy.py`, `skills/knowledge/SKILL.md`, 테스트와 `fixtures/wo03`. 웹 변경 없음(빌드 생략). 운영 디렉터리에서 `test_search test_segments test_relations test_incremental` OK 후 `knowledge-service` 재시작 |
+| 점검 | 서비스 active, 웹 200, MCP 도구 16개(`knowledge_suggest_links` 포함). `kg` 검색: 원인 질문 → Q 절 1위, `FootSoldier 스켈레톤 가이드` → 정답 `d334da48` 3위. Q 관계 후보 6건(읽기), 링크 생성 없음 |
+
+롤백: 서비스를 멈추고 롤백 사본을 운영 디렉터리에 풀고 새 파일 3개(`segments.py`, `relations.py`, `remap_legacy.py`)를 지운 뒤 재시작한다. 재매핑된 기록은 이전 코드에서도 읽히지만(출처 문자열만 다름) 이어 읽기는 사라진다.
