@@ -1,22 +1,44 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
+import cytoscape, { type Core } from "cytoscape";
 import type { Api, Row, Summary } from "./types";
+import GraphLegend from "./GraphLegend";
+import { GRAPH_STYLE } from "./graphStyle";
+import {
+  FIRST_CLAIM_PAGE,
+  FIRST_ENTITY_PAGE,
+  MAX_NODES,
+  applyClaimPage,
+  applyEntityPage,
+  clip,
+  collapse,
+  createModel,
+  entityId,
+  isEntity,
+  replayPlan,
+  shortId,
+  summaryLabel,
+  toElements,
+  type Cursor,
+  type Element,
+  type EntityPage,
+  type Link,
+  type Model,
+  type NeighborsPage,
+  type PageResult,
+} from "./graphModel";
 import "./GraphPanel.css";
-
-type Link = { id: string; relation: string; target_id: string };
-type Shared = { entity: string; id: string; relation: string };
-type Neighbors = {
-  links: Link[];
-  shared_entities: Shared[];
-  nodes: Summary[];
-  more: boolean;
-};
 
 type Props = {
   api: Api;
+  /** Graph root; fixed for the lifetime of the panel (the parent keys the panel by it). */
+  root: Summary | null;
+  /** Record open in the editor. */
   row: Row | null;
   writable: boolean;
+  /** Open a record in the editor without changing the root. */
   onSelect: (id: string) => void;
+  /** Open a record and make it the new root. */
+  onOpen: (id: string) => void;
   onChanged: (id: string) => void;
   epoch: number;
   results: Summary[];
@@ -24,292 +46,225 @@ type Props = {
 
 const LIMIT = 20;
 
-function clip(text: string, max: number): string {
-  const t = text.trim();
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
-}
-
 function errorText(err: unknown): string {
   if (err && typeof err === "object" && "status" in err && err.status === 409)
     return "다른 변경과 충돌했습니다. 새로고침 후 다시 시도하세요.";
   return err instanceof Error ? err.message : String(err);
 }
 
-function summaryLabel(
-  s: Pick<Summary, "subject" | "relation" | "target">,
-): string {
-  return `${clip(s.subject, 22)}\n${clip(s.relation, 18)} → ${clip(s.target, 22)}`;
-}
-
-function shortId(id: string): string {
-  return id.length > 10 ? `${id.slice(0, 8)}…` : id;
-}
-
-const STYLE: cytoscape.StylesheetJson = [
-  {
-    selector: "node",
-    style: {
-      label: "data(label)",
-      "text-wrap": "wrap",
-      "text-max-width": "150px",
-      "text-valign": "center",
-      "text-halign": "center",
-      "font-size": "10px",
-      "line-height": 1.3,
-      color: "#172c39",
-      "background-color": "#ffffff",
-      "border-width": 1,
-      "border-color": "#9fb3bd",
-      shape: "round-rectangle",
-      width: "label",
-      height: "label",
-      padding: "8px",
-    },
-  },
-  {
-    selector: "node.center",
-    style: {
-      "background-color": "#08796c",
-      "border-color": "#055a50",
-      color: "#ffffff",
-      "font-weight": "bold",
-      "font-size": "11px",
-    },
-  },
-  {
-    selector: "node.row",
-    style: { "border-color": "#08796c" },
-  },
-  {
-    selector: "node.row:active, node.row.hover",
-    style: { "background-color": "#e6f3f1", "border-width": 2 },
-  },
-  {
-    selector: "node.entity",
-    style: {
-      shape: "round-tag",
-      "background-color": "#f3f6f7",
-      "border-color": "#dce5e9",
-      "border-style": "dashed",
-      color: "#617486",
-      "font-size": "9px",
-      padding: "6px",
-    },
-  },
-  {
-    selector: "node.unknown",
-    style: { "border-style": "dotted", color: "#617486" },
-  },
-  {
-    selector: "edge",
-    style: {
-      width: 1.5,
-      "line-color": "#9fb3bd",
-      "curve-style": "bezier",
-      label: "data(label)",
-      "font-size": "9px",
-      color: "#617486",
-      "text-background-color": "#ffffff",
-      "text-background-opacity": 1,
-      "text-background-padding": "2px",
-      "text-rotation": "autorotate",
-    },
-  },
-  {
-    selector: "edge.link",
-    style: {
-      "line-color": "#08796c",
-      "target-arrow-color": "#08796c",
-      "target-arrow-shape": "triangle",
-      color: "#08796c",
-      width: 2,
-    },
-  },
-  {
-    selector: "edge.shared",
-    style: { "line-style": "dashed" },
-  },
-];
-
-function recordElements(row: Row, data: Neighbors): ElementDefinition[] {
-  const known = new Map<string, Summary>(data.nodes.map((n) => [n.id, n]));
-  const els: ElementDefinition[] = [];
-  const seen = new Set<string>();
-  const addRow = (id: string) => {
-    if (seen.has(id)) return;
-    seen.add(id);
-    if (id === row.id) {
-      els.push({
-        data: { id, label: summaryLabel(row), level: 3 },
-        classes: "center",
-      });
-      return;
-    }
-    const s = known.get(id);
-    els.push({
-      data: {
-        id,
-        label: s ? summaryLabel(s) : `(미확인)\n${shortId(id)}`,
-        level: 1,
-      },
-      classes: s ? "row" : "row unknown",
-    });
-  };
-  addRow(row.id);
-  for (const l of data.links) {
-    addRow(l.id);
-    addRow(l.target_id);
-    els.push({
-      data: {
-        id: `l:${l.id}|${l.relation}|${l.target_id}`,
-        source: l.id,
-        target: l.target_id,
-        label: clip(l.relation, 24),
-      },
-      classes: "link",
-    });
-  }
-  const entities = new Set<string>();
-  const centerEdges = new Set<string>();
-  for (const s of data.shared_entities) {
-    const eid = `e:${s.entity}`;
-    if (!entities.has(eid)) {
-      entities.add(eid);
-      els.push({
-        data: { id: eid, label: clip(s.entity, 28), level: 2 },
-        classes: "entity",
-      });
-    }
-    if (!centerEdges.has(eid)) {
-      centerEdges.add(eid);
-      els.push({
-        data: { id: `c:${eid}`, source: row.id, target: eid, label: "" },
-        classes: "shared",
-      });
-    }
-    addRow(s.id);
-    els.push({
-      data: {
-        id: `s:${eid}|${s.id}|${s.relation}`,
-        source: eid,
-        target: s.id,
-        label: clip(s.relation, 20),
-      },
-      classes: "shared",
-    });
-  }
-  return els;
-}
-
-function resultElements(results: Summary[]): ElementDefinition[] {
-  const els: ElementDefinition[] = results.map((r) => ({
+/** Search-result overview: results plus subjects/targets shared by two or more of them. */
+function resultElements(results: Summary[]): Element[] {
+  const els: Element[] = results.map((r) => ({
     data: { id: r.id, label: summaryLabel(r), level: 1 },
-    classes: "row",
+    classes: "claim",
   }));
-  const ids = new Set(results.map((r) => r.id));
   const byEntity = new Map<string, Set<string>>();
-  for (const r of results) {
+  for (const r of results)
     for (const v of [r.subject, r.target]) {
       const key = v.trim();
       if (!key) continue;
-      let set = byEntity.get(key);
-      if (!set) byEntity.set(key, (set = new Set()));
-      set.add(r.id);
+      byEntity.set(key, (byEntity.get(key) ?? new Set()).add(r.id));
     }
-  }
   for (const [entity, members] of byEntity) {
     if (members.size < 2) continue;
-    const eid = `e:${entity}`;
-    if (ids.has(eid)) continue;
-    els.push({
-      data: { id: eid, label: clip(entity, 28), level: 2 },
-      classes: "entity",
-    });
+    const eid = entityId(entity);
+    els.push({ data: { id: eid, label: clip(entity, 28), level: 2 }, classes: "entity" });
     for (const m of members)
       els.push({
-        data: { id: `s:${eid}|${m}`, source: eid, target: m, label: "" },
-        classes: "shared",
+        data: { id: `m:${m}|${eid}`, source: m, target: eid, label: "" },
+        classes: "member",
       });
   }
   return els;
+}
+
+/** Concentric placement of `fresh` around `parent`, keeping every other node where it is. */
+function placeAround(cy: Core, parentId: string, fresh: cytoscape.NodeCollection) {
+  const parent = cy.getElementById(parentId);
+  if (parent.empty() || fresh.empty()) return;
+  const { x, y } = parent.position();
+  const r = 120 + 30 * Math.sqrt(fresh.length);
+  parent
+    .union(fresh)
+    .layout({
+      name: "concentric",
+      concentric: (n: cytoscape.NodeSingular) =>
+        n.id() === parentId ? 3 : n.data("level") === 2 ? 2 : 1,
+      levelWidth: () => 1,
+      minNodeSpacing: 24,
+      boundingBox: { x1: x - r, y1: y - r, w: 2 * r, h: 2 * r },
+      animate: false,
+      fit: false,
+    })
+    .run();
+}
+
+/** Nodes that reappear after a refresh go next to a neighbour that kept its position. */
+function placeNearNeighbours(fresh: cytoscape.NodeCollection) {
+  const ids = new Set(fresh.map((n) => n.id()));
+  fresh.forEach((n, i) => {
+    const anchor = n
+      .neighborhood()
+      .nodes()
+      .filter((m) => !ids.has(m.id()));
+    if (anchor.empty()) return;
+    const a = anchor[0].position();
+    const angle = i * 2.39996;
+    n.position({ x: a.x + 140 * Math.cos(angle), y: a.y + 140 * Math.sin(angle) });
+  });
 }
 
 export default function GraphPanel({
   api,
+  root,
   row,
   writable,
   onSelect,
+  onOpen,
   onChanged,
   epoch,
   results,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
-  const selectRef = useRef(onSelect);
-  selectRef.current = onSelect;
-  const centerRef = useRef<string | null>(null);
-  centerRef.current = row?.id ?? null;
-  const loadSeq = useRef(0);
-
-  const [offset, setOffset] = useState(0);
-  const [data, setData] = useState<Neighbors | null>(null);
+  const [model, setModel] = useState<Model | null>(() => (root ? createModel(root) : null));
+  const modelRef = useRef(model);
+  modelRef.current = model;
+  const selectedId = row?.id ?? null;
+  const selectedRef = useRef(selectedId);
+  selectedRef.current = selectedId;
+  /** Node last tapped in the graph (entities included); cleared when the editor selection changes. */
+  const [picked, setPicked] = useState<string | null>(null);
+  useEffect(() => setPicked(null), [selectedId]);
+  /** Expansion whose new nodes the next render should place around its node. */
+  const pending = useRef<string | null>(null);
+  const seq = useRef(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [relation, setRelation] = useState("");
   const [targetChoice, setTargetChoice] = useState("");
   const [typedTarget, setTypedTarget] = useState("");
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const rowId = row?.id ?? null;
-
-  useEffect(() => {
-    if (!rowId) {
-      setData(null);
-      setError(null);
-      setLoading(false);
-      return;
+  async function fetchPage(m: Model, id: string, cursor: Cursor): Promise<PageResult> {
+    if (cursor.kind === "entity") {
+      const page = await api<EntityPage>("entity", {
+        name: id.slice(2),
+        offset: cursor.offset,
+        limit: LIMIT,
+      });
+      return applyEntityPage(m, id, page, cursor);
     }
-    const seq = ++loadSeq.current;
+    const page = await api<NeighborsPage>("neighbors", {
+      id,
+      offset: cursor.offset,
+      link_offset: cursor.linkOffset,
+      limit: LIMIT,
+    });
+    return applyClaimPage(m, id, page, cursor);
+  }
+
+  async function expand(id: string) {
+    const m = modelRef.current;
+    if (!m || loading) return;
+    const cursor = m.expansions.has(id)
+      ? m.expansions.get(id)!.next
+      : isEntity(id)
+        ? FIRST_ENTITY_PAGE
+        : FIRST_CLAIM_PAGE;
+    if (!cursor) return;
+    const n = ++seq.current;
     setLoading(true);
     setError(null);
-    api<Neighbors>("neighbors", { id: rowId, offset, limit: LIMIT })
-      .then((res) => {
-        if (seq !== loadSeq.current) return;
-        setData(res);
-      })
-      .catch((e: unknown) => {
-        if (seq !== loadSeq.current) return;
-        setError(e instanceof Error ? e.message : String(e));
-      })
-      .finally(() => {
-        if (seq === loadSeq.current) setLoading(false);
-      });
-    return () => {
-      // invalidate in-flight request on dependency change / unmount
-      loadSeq.current++;
-    };
-  }, [api, rowId, offset, epoch]);
+    setNotice(null);
+    try {
+      const result = await fetchPage(m, id, cursor);
+      if (n !== seq.current) return;
+      if ("refused" in result) {
+        setNotice(
+          `노드 상한 ${MAX_NODES}개를 넘습니다(필요 ${result.needed}개). 다른 노드를 접은 뒤 다시 시도하세요.`,
+        );
+        return;
+      }
+      pending.current = id;
+      setModel(result.model);
+    } catch (e) {
+      if (n === seq.current) setError(errorText(e));
+    } finally {
+      if (n === seq.current) setLoading(false);
+    }
+  }
+
+  // The root's first page; the panel remounts whenever the root changes.
+  useEffect(() => {
+    if (root) void expand(root.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Change notification: reload every page already shown, keeping the explored shape.
+  const firstEpoch = useRef(true);
+  useEffect(() => {
+    if (firstEpoch.current) {
+      firstEpoch.current = false;
+      return;
+    }
+    const current = modelRef.current;
+    if (!root || !current) return;
+    const n = ++seq.current;
+    setLoading(true);
+    void (async () => {
+      let m = createModel(current.nodes.get(root.id)?.summary ?? root);
+      try {
+        for (const step of replayPlan(current)) {
+          if (!m.nodes.has(step.id)) continue;
+          const result = await fetchPage(m, step.id, step.cursor);
+          if (n !== seq.current) return;
+          if ("refused" in result) break;
+          m = result.model;
+        }
+        if (n === seq.current) setModel(m);
+      } catch (e) {
+        if (n === seq.current) setError(errorText(e));
+      } finally {
+        if (n === seq.current) setLoading(false);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [epoch]);
+
+  const expandRef = useRef(expand);
+  expandRef.current = expand;
+  const openRef = useRef({ onSelect, onOpen });
+  openRef.current = { onSelect, onOpen };
 
   useEffect(() => {
     if (!container.current) return;
     const cy = cytoscape({
       container: container.current,
-      style: STYLE,
+      style: GRAPH_STYLE,
       minZoom: 0.15,
       maxZoom: 4,
       // About 10% zoom per mouse-wheel notch in Chrome (0.3 was about 1.4%).
       wheelSensitivity: 2,
     });
-    cy.on("tap", "node.row", (evt) => {
+    cy.on("tap", "node", (evt) => {
       const id = evt.target.id() as string;
-      if (id !== centerRef.current) selectRef.current(id);
+      const m = modelRef.current;
+      if (!m) {
+        if (!isEntity(id)) openRef.current.onOpen(id);
+        return;
+      }
+      setPicked(id);
+      if (!isEntity(id) && id !== selectedRef.current) openRef.current.onSelect(id);
+      if (!m.expansions.has(id) && !m.nodes.get(id)?.deleted) void expandRef.current(id);
     });
-    cy.on("mouseover", "node.row", (evt) => {
+    cy.on("mouseover", "node", (evt) => {
       evt.target.addClass("hover");
       if (container.current) container.current.style.cursor = "pointer";
     });
-    cy.on("mouseout", "node.row", (evt) => {
+    cy.on("mouseout", "node", (evt) => {
       evt.target.removeClass("hover");
       if (container.current) container.current.style.cursor = "";
     });
@@ -323,40 +278,61 @@ export default function GraphPanel({
     };
   }, []);
 
-  const elements = useMemo<ElementDefinition[]>(() => {
-    if (row) return data ? recordElements(row, data) : [];
-    return resultElements(results);
-  }, [row, data, results]);
+  // Toolbar target: the tapped node, else the open record, else the root — whichever is drawn.
+  const focus = model
+    ? ([picked, selectedId].find((id) => id && model.nodes.has(id)) ?? model.rootId)
+    : null;
+  const focusExpansion = focus ? model?.expansions.get(focus) : undefined;
 
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy) return;
+    const els = model ? toElements(model, focus) : resultElements(results);
+    const ids = new Set(els.map((e) => e.data.id));
+    const before = new Set(cy.nodes().map((n) => n.id()));
     cy.batch(() => {
-      cy.elements().remove();
-      cy.add(elements);
+      cy.elements()
+        .filter((e) => !ids.has(e.id()))
+        .remove();
+      for (const el of els) {
+        const existing = cy.getElementById(el.data.id);
+        if (existing.nonempty()) {
+          existing.data("label", el.data.label);
+          existing.classes(el.classes);
+        } else {
+          cy.add({ group: el.data.source ? "edges" : "nodes", data: el.data, classes: el.classes });
+        }
+      }
     });
-    if (elements.length === 0) return;
-    const layout = row
-      ? cy.layout({
-          name: "concentric",
-          concentric: (n: cytoscape.NodeSingular) =>
-            Number(n.data("level") ?? 1),
-          levelWidth: () => 1,
-          minNodeSpacing: 30,
-          animate: false,
-          fit: true,
-          padding: 30,
-        })
-      : cy.layout({
-          name: "cose",
-          animate: false,
-          fit: true,
-          padding: 30,
-          nodeRepulsion: () => 9000,
-          idealEdgeLength: () => 90,
-        });
-    layout.run();
-  }, [elements, row]);
+    const fresh = cy.nodes().filter((n) => !before.has(n.id()));
+    const parent = pending.current;
+    pending.current = null;
+    if (fresh.empty()) return;
+    if (!model) {
+      cy.layout({
+        name: "cose",
+        animate: false,
+        fit: true,
+        padding: 30,
+        nodeRepulsion: () => 9000,
+        idealEdgeLength: () => 90,
+      }).run();
+    } else if (before.size <= 1) {
+      cy.layout({
+        name: "concentric",
+        concentric: (n: cytoscape.NodeSingular) => Number(n.data("level") ?? 1),
+        levelWidth: () => 1,
+        minNodeSpacing: 30,
+        animate: false,
+        fit: true,
+        padding: 30,
+      }).run();
+    } else if (parent) {
+      placeAround(cy, parent, fresh);
+    } else {
+      placeNearNeighbours(fresh);
+    }
+  }, [model, focus, results]);
 
   const zoomBy = (factor: number) => {
     const cy = cyRef.current;
@@ -367,21 +343,25 @@ export default function GraphPanel({
     });
   };
 
-  const linkTargets = useMemo(
-    () => results.filter((r) => r.id !== rowId),
-    [results, rowId],
-  );
-  const nodeMap = useMemo(
-    () => new Map((data?.nodes ?? []).map((n) => [n.id, n])),
-    [data],
-  );
   const describe = (id: string) => {
-    if (id === rowId && row)
-      return clip(`${row.subject} ${row.relation} ${row.target}`, 48);
-    const s = nodeMap.get(id);
-    return s ? clip(`${s.subject} ${s.relation} ${s.target}`, 48) : shortId(id);
+    const n = model?.nodes.get(id);
+    return n?.summary
+      ? clip(`${n.summary.subject} ${n.summary.relation} ${n.summary.target}`, 48)
+      : shortId(id);
   };
-
+  const links = useMemo<Link[]>(
+    () =>
+      model && selectedId
+        ? [...model.edges.values()]
+            .filter((e) => e.kind === "link" && (e.source === selectedId || e.target === selectedId))
+            .map((e) => ({ id: e.source, relation: e.relation ?? e.label, target_id: e.target }))
+        : [],
+    [model, selectedId],
+  );
+  const linkTargets = useMemo(
+    () => results.filter((r) => r.id !== selectedId),
+    [results, selectedId],
+  );
   const target = (typedTarget.trim() || targetChoice).trim();
 
   const addLink = async (e: FormEvent) => {
@@ -419,11 +399,7 @@ export default function GraphPanel({
     setBusy(true);
     setActionError(null);
     try {
-      await api("unlink", {
-        id: l.id,
-        relation: l.relation,
-        target_id: l.target_id,
-      });
+      await api("unlink", { id: l.id, relation: l.relation, target_id: l.target_id });
       onChanged(row.id);
     } catch (err) {
       setActionError(errorText(err));
@@ -432,39 +408,24 @@ export default function GraphPanel({
     }
   };
 
-  const sharedCount = data?.shared_entities.length ?? 0;
-  const empty = elements.length === 0;
+  const empty = model ? model.nodes.size <= 1 && !loading : results.length === 0;
 
   return (
     <section className="gp-panel">
       <header className="gp-head">
         <div className="gp-title">
-          <h2>{row ? "관계 그래프" : "검색 결과 그래프"}</h2>
-          <span className="gp-sub">
-            {row
-              ? data
-                ? `연결 ${data.links.length} · 공유 엔티티 ${sharedCount}${offset > 0 || data.more ? ` (${offset + 1}–${offset + sharedCount})` : ""}`
-                : loading
-                  ? "불러오는 중…"
-                  : ""
+          <h2>{model ? "관계 그래프" : "검색 결과 그래프"}</h2>
+          <span className="gp-sub" data-testid="graph-status">
+            {model
+              ? `노드 ${model.nodes.size}/${MAX_NODES} · 펼침 ${model.expansions.size}${loading ? " · 불러오는 중…" : ""}`
               : `결과 ${results.length}건`}
           </span>
         </div>
         <div className="gp-tools">
-          <button
-            type="button"
-            onClick={() => zoomBy(1.25)}
-            title="확대"
-            aria-label="확대"
-          >
+          <button type="button" onClick={() => zoomBy(1.25)} title="확대" aria-label="확대">
             ＋
           </button>
-          <button
-            type="button"
-            onClick={() => zoomBy(0.8)}
-            title="축소"
-            aria-label="축소"
-          >
+          <button type="button" onClick={() => zoomBy(0.8)} title="축소" aria-label="축소">
             －
           </button>
           <button
@@ -474,57 +435,73 @@ export default function GraphPanel({
           >
             맞춤
           </button>
-          {row && (
+          {model && focus && (
             <>
               <button
                 type="button"
-                disabled={offset === 0 || loading}
-                onClick={() => setOffset((o) => Math.max(0, o - LIMIT))}
+                data-testid="graph-more"
+                disabled={loading || !focusExpansion?.next}
+                onClick={() => void expand(focus)}
+                title="선택한 노드의 다음 이웃 페이지"
               >
-                이전
+                더 보기
               </button>
               <button
                 type="button"
-                disabled={!data?.more || loading}
-                onClick={() => setOffset((o) => o + LIMIT)}
+                data-testid="graph-collapse"
+                disabled={loading || !focusExpansion || focus === model.rootId}
+                onClick={() => setModel(collapse(model, focus))}
+                title="선택한 노드가 펼친 이웃 접기"
               >
-                다음
+                접기
+              </button>
+              <button
+                type="button"
+                data-testid="graph-recenter"
+                disabled={loading || focus === model.rootId || isEntity(focus)}
+                onClick={() => onOpen(focus)}
+                title="선택한 노드를 루트로 새로 시작"
+              >
+                중심으로
               </button>
             </>
           )}
         </div>
       </header>
+      {model && <GraphLegend />}
 
       <div className="gp-canvas-wrap">
         <div ref={container} className="gp-canvas" aria-label="관계 그래프" />
-        {loading && <div className="gp-overlay gp-loading">불러오는 중…</div>}
-        {error && !loading && (
-          <div className="gp-overlay gp-error">
+        {error && (
+          <div className="gp-overlay gp-error" role="alert">
             그래프를 불러오지 못했습니다: {error}
           </div>
         )}
-        {empty && !loading && !error && (
+        {notice && !error && (
+          <div className="gp-overlay gp-error" role="status">
+            {notice}
+          </div>
+        )}
+        {empty && !error && !notice && (
           <div className="gp-overlay gp-empty">
-            {row
+            {model
               ? "표시할 관계가 없습니다."
               : "검색 결과가 없습니다. 검색하거나 레코드를 선택하면 관계가 여기에 표시됩니다."}
           </div>
         )}
       </div>
       <p className="gp-hint">
-        {row
-          ? "노드를 클릭하면 해당 레코드로 이동해 관계를 확장합니다. 점선은 같은 엔티티를 공유하는 레코드입니다."
-          : "노드를 클릭하면 레코드를 엽니다. 점선 노드는 여러 결과가 공유하는 엔티티입니다."}
+        {model
+          ? "노드를 누르면 열고 이웃을 펼칩니다. 엔티티를 누르면 그 엔티티를 쓰는 지식을 펼칩니다. 점선은 같은 엔티티 공유, 화살표는 직접 연결입니다."
+          : "노드를 클릭하면 그 지식을 루트로 관계 그래프를 엽니다. 점선 노드는 여러 결과가 공유하는 엔티티입니다."}
       </p>
 
-      {row && (
+      {row && model && (
         <div className="gp-links">
           <h3>명시적 연결</h3>
-          {data && data.links.length === 0 && (
-            <p className="gp-muted">연결이 없습니다.</p>
-          )}
+          {links.length === 0 && <p className="gp-muted">표시된 연결이 없습니다.</p>}
           <ul>
-            {data?.links.map((l) => (
+            {links.map((l) => (
               <li key={`${l.id}|${l.relation}|${l.target_id}`}>
                 <button
                   type="button"
@@ -538,9 +515,7 @@ export default function GraphPanel({
                 <button
                   type="button"
                   className="gp-node-btn"
-                  onClick={() =>
-                    l.target_id !== row.id && onSelect(l.target_id)
-                  }
+                  onClick={() => l.target_id !== row.id && onSelect(l.target_id)}
                   disabled={l.target_id === row.id}
                 >
                   {describe(l.target_id)}
@@ -577,9 +552,7 @@ export default function GraphPanel({
                 aria-label="검색 결과에서 대상 선택"
               >
                 <option value="">
-                  {linkTargets.length
-                    ? "검색 결과에서 대상 선택…"
-                    : "검색 결과 없음"}
+                  {linkTargets.length ? "검색 결과에서 대상 선택…" : "검색 결과 없음"}
                 </option>
                 {linkTargets.map((r) => (
                   <option key={r.id} value={r.id}>
@@ -605,9 +578,7 @@ export default function GraphPanel({
               {actionError && <p className="gp-error-text">{actionError}</p>}
             </form>
           )}
-          {!writable && actionError && (
-            <p className="gp-error-text">{actionError}</p>
-          )}
+          {!writable && actionError && <p className="gp-error-text">{actionError}</p>}
         </div>
       )}
     </section>

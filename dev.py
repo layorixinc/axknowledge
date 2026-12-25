@@ -92,6 +92,7 @@ def sandbox(home, command, lan=None):
                 if proc.wait():
                     raise RuntimeError("Sandbox stopped unexpectedly")
             else:
+                run("npm", "--prefix", "web", "run", "unit")
                 for script in ["test_live.py", "test_concurrency.py", "test_studio.py"]:
                     run(sys.executable, script)
                 run(
@@ -99,6 +100,7 @@ def sandbox(home, command, lan=None):
                     "-m",
                     "unittest",
                     "test_backup",
+                    "test_graph_expand",
                     "test_search",
                     "test_flight",
                     "test_capacity",

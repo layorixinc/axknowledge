@@ -157,6 +157,7 @@ function Workspace({
       mode: "local",
     });
   const [row, open] = useState<Row | null>(null),
+    [root, setRoot] = useState<Summary | null>(null),
     [creating, create] = useState(false),
     [loading, load] = useState(false),
     [error, fail] = useState("");
@@ -236,8 +237,13 @@ function Workspace({
       active = false;
     };
   }, [api, view, epoch]);
-  async function select(id: string, force = false) {
-    if (!force && (id === row?.id || !discard())) return;
+  /** Opens a record in the editor; `asRoot` also restarts the graph from it. */
+  async function select(id: string, force = false, asRoot = false) {
+    if (!force && id === row?.id) {
+      if (asRoot && root?.id !== id) setRoot(row);
+      return;
+    }
+    if (!force && !discard()) return;
     const n = ++seq.current;
     warn("");
     try {
@@ -246,6 +252,7 @@ function Workspace({
         dirty.current = false;
         open(next);
         create(false);
+        if (asRoot) setRoot(next);
       }
     } catch (e) {
       if (seq.current === n) warn((e as Error).message);
@@ -256,6 +263,7 @@ function Workspace({
     seq.current++;
     dirty.current = false;
     open(null);
+    setRoot(null);
     create(newRow);
     warn("");
   }
@@ -363,7 +371,7 @@ function Workspace({
                 className="result"
                 aria-current={s.id === row?.id}
                 key={s.id}
-                onClick={() => select(s.id)}
+                onClick={() => select(s.id, false, true)}
                 title={`${s.subject} → ${s.target}`}
               >
                 <b>{s.subject}</b>
@@ -392,10 +400,12 @@ function Workspace({
           )}
         </aside>
         <GraphPanel
-          key={row?.id || "overview"}
+          key={root?.id ?? "overview"}
           {...shared}
+          root={root}
           writable={writable && !row?.deleted}
           results={page.result}
+          onOpen={(id) => void select(id, false, true)}
           onChanged={() => bump((n) => n + 1)}
         />
         <div className="detail">
@@ -409,7 +419,7 @@ function Workspace({
               onReload={() => row && select(row.id, true)}
               onChanged={(id) => {
                 bump((n) => n + 1);
-                void select(id, true);
+                void select(id, true, creating);
               }}
             />
           ) : (

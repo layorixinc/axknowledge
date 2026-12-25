@@ -42,6 +42,8 @@ export type GEdge = {
   target: string;
   kind: "link" | "member";
   label: string;
+  /** Full relation of an explicit link (the label may be clipped). */
+  relation?: string;
 };
 /**
  * Accumulated exploration graph. Every node and edge records which expansions contributed it,
@@ -188,6 +190,7 @@ export function applyClaimPage(
       target: l.target_id,
       kind: "link",
       label: clip(l.relation, 24),
+      relation: l.relation,
     });
   }
   for (const s of page.shared_entities) {

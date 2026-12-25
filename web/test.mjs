@@ -34,6 +34,12 @@ const p1 = await rpc("neighbors", { id: first.id, offset: 0, limit: 20 }),
   p2 = await rpc("neighbors", { id: first.id, offset: 20, limit: 20 });
 assert(p1.more && !p2.more);
 assert.equal(new Set([...p1.nodes, ...p2.nodes].map((x) => x.id)).size, 23);
+assert.equal(p1.center.id, first.id);
+assert.equal(p1.links_more, false);
+await rpc("entity", { space: "personal", name: "PX45" }, "reader", url, 403);
+await rpc("neighbors", { space: "personal", id: first.id }, "reader", url, 403);
+const members = await rpc("entity", { name: "PX45" }, "reader");
+assert(members.more && members.claims.length === 20);
 const b = await chromium.launch({
   executablePath: process.env.CHROME || "/usr/bin/google-chrome",
 });
@@ -66,6 +72,16 @@ try {
   await btn(a, "save");
   await a.waitForSelector("[data-testid=delete]");
   await a.waitForSelector("canvas");
+  const status = (p, text) =>
+    p.waitForFunction(
+      (t) => document.querySelector("[data-testid=graph-status]")?.textContent?.startsWith(t),
+      text,
+    );
+  // New record becomes the root: itself, entity PX45 and the first 20 of 24 sharers.
+  await status(a, "노드 22/300 · 펼침 1");
+  await btn(a, "graph-more");
+  await status(a, "노드 26/300 · 펼침 1");
+  assert(await a.getByTestId("graph-collapse").isDisabled());
   await c.locator(".result").filter({ hasText: "Example" }).first().click();
   await input(c, "fact").fill("다른 초안");
   await input(a, "fact").fill("새 본문");
