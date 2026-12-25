@@ -13,6 +13,9 @@ from starlette.responses import Response
 
 from graph import Knowledge, name, actor
 from capacity import Admission, Busy
+from errors import Overloaded, describe
+from functools import wraps
+from mcp.server.mcpserver.exceptions import ToolError
 from studio import Studio, static
 import re
 from collections import defaultdict
@@ -24,6 +27,22 @@ LAN = ipaddress.ip_network(os.getenv("KG_LAN", "192.168.219.0/24"))
 # space; Host/Origin checks in `guarded` still stop browser-borne (CSRF, DNS rebinding) requests.
 store = Knowledge()
 server = MCPServer("knowledge")
+
+
+def tool(fn):
+    """Register an MCP tool. WO-06: anticipated failures reach MCP clients as JSON
+    {code, message, retryable, next}; anything else keeps the SDK's generic message.
+    Returns `fn` unchanged so the web adapter keeps its ValueError handling."""
+
+    @wraps(fn)
+    async def run(*args, **kwargs):
+        try:
+            return await fn(*args, **kwargs)
+        except (ValueError, Overloaded) as exc:
+            raise ToolError(json.dumps(describe(exc), ensure_ascii=False)) from None
+
+    server.tool()(run)
+    return fn
 data_dir = (
     HOME / ("db-" + str(int(os.environ["KG_DB_PORT"])))
     if "KG_DB_PORT" in os.environ
@@ -70,19 +89,19 @@ async def mutate(space, fn, *args, **kwargs):
     return await asyncio.shield(task)
 
 
-@server.tool()
+@tool
 async def space_list() -> list[str]:
     """List all knowledge spaces."""
     return await asyncio.to_thread(store.spaces)
 
 
-@server.tool()
+@tool
 async def space_create(space: str) -> dict[str, object]:
     """Create a graph, e.g. project:example. Idempotent."""
     return await mutate(space, store.create, space)
 
 
-@server.tool()
+@tool
 async def knowledge_write(
     space: str, subject: str, relation: str, target: str, fact: str, source: str
 ) -> dict[str, object]:
@@ -90,7 +109,7 @@ async def knowledge_write(
     return await mutate(space, store.write, space, locals())
 
 
-@server.tool()
+@tool
 async def knowledge_remember(
     space: str, subject: str, relation: str, target: str, fact: str, source: str,
     replaces: str | None = None, revision: int | None = None,
@@ -101,7 +120,7 @@ async def knowledge_remember(
     return await mutate(space, remember, store, space, locals(), replaces, revision)
 
 
-@server.tool()
+@tool
 async def knowledge_read(
     space: str, id: str, offset: int = 0, length: int = 3000, version: int | None = None
 ) -> dict[str, object]:
@@ -117,7 +136,7 @@ async def knowledge_read(
     return read_part(row, offset, length)
 
 
-@server.tool()
+@tool
 async def knowledge_search(
     query: str,
     spaces: list[str],
@@ -136,7 +155,7 @@ async def knowledge_search(
     return {**data, **page(data["result"], offset, budget - 256)}
 
 
-@server.tool()
+@tool
 async def knowledge_update(
     space: str,
     id: str,
@@ -155,32 +174,32 @@ async def knowledge_update(
                         {k: v for k, v in patch.items() if v is not None})
 
 
-@server.tool()
+@tool
 async def knowledge_delete(space: str, id: str, revision: int) -> dict[str, object]:
     """Soft delete. Previous contents remain in history for restore."""
     return await mutate(space, store.change, space, id, revision, delete=True)
 
 
-@server.tool()
+@tool
 async def knowledge_history(space: str, id: str) -> list[dict]:
     """List all revisions, newest first."""
     return await asyncio.to_thread(store.history, space, id)
 
 
-@server.tool()
+@tool
 async def knowledge_audit(space: str, limit: int = 50, offset: int = 0) -> list[dict]:
     """Recent claim and link changes since auditing began. Page by offset, limit 1..50. Client/agent labels are self-reported."""
     return await asyncio.to_thread(store.audit, space, limit, offset)
 
 
-@server.tool()
+@tool
 async def knowledge_metrics() -> dict[str, object]:
     """Process-wide request and search counters. No query strings or record contents."""
     return dict(pending=admission.pending, peak=admission.peak, rejected=admission.rejected,
                 search=dict(engine.metrics))
 
 
-@server.tool()
+@tool
 async def knowledge_restore(
     space: str, id: str, revision: int, version: int
 ) -> dict[str, object]:
@@ -188,7 +207,7 @@ async def knowledge_restore(
     return await mutate(space, store.change, space, id, revision, version=version)
 
 
-@server.tool()
+@tool
 async def knowledge_link(
     space: str, id: str, relation: str, target_id: str
 ) -> dict[str, object]:
@@ -196,7 +215,7 @@ async def knowledge_link(
     return await mutate(space, store.link, space, id, relation, target_id)
 
 
-@server.tool()
+@tool
 async def knowledge_unlink(
     space: str, id: str, relation: str, target_id: str
 ) -> dict[str, object]:
@@ -204,13 +223,13 @@ async def knowledge_unlink(
     return await mutate(space, store.link, space, id, relation, target_id, remove=True)
 
 
-@server.tool()
+@tool
 async def knowledge_neighbors(space: str, id: str) -> dict[str, object]:
     """Return directed links and up to 100 active claims sharing an entity."""
     return await asyncio.to_thread(store.neighbors, space, id)
 
 
-@server.tool()
+@tool
 async def knowledge_suggest_links(space: str, id: str, limit: int = 10) -> dict[str, object]:
     """Read-only relation candidates: sections of the same source document whose code this record's
     text mentions, with both records' id/revision/source and the evidence sentences (basis:

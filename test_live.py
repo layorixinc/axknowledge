@@ -1,7 +1,11 @@
 """Run against a disposable server only, with KG_TEST_URL on loopback."""
 
 import asyncio
+import json
 import os
+import subprocess
+import sys
+from pathlib import Path
 
 import httpx2 as httpx
 from mcp import ClientSession
@@ -26,9 +30,13 @@ async def exercise(fn, **extra):
             async def call(tool, fail=False, **args):
                 res = await session.call_tool(tool, args)
                 assert res.is_error == fail, (tool, res.content)
-                if not fail:
-                    d = res.structured_content
-                    return d.get("result", d)
+                if fail:
+                    # WO-06: "Error executing tool <name>: {code, message, retryable, next}".
+                    text = res.content[0].text
+                    assert text.startswith(f"Error executing tool {tool}: {{"), text
+                    return json.loads(text[text.index("{"):])
+                d = res.structured_content
+                return d.get("result", d)
 
             await fn(call)
 
@@ -156,6 +164,48 @@ async def decisions(call):
     assert (await record())["status"] == "deleted"
 
 
+async def errors(call):
+    """WO-06: actionable error codes; failures never change the record."""
+    await call("space_create", space="gamestudio")
+    row = await call("knowledge_write", space="gamestudio", subject="오류 코드", relation="검증",
+                     target="WO-06", fact="원래 본문", source="test:wo06")
+    key = dict(space="gamestudio", id=row["id"])
+    await call("knowledge_update", **key, revision=1, fact="갱신 본문")
+    # E2
+    e = await call("knowledge_update", **key, revision=1, fact="stale", fail=True)
+    assert e["code"] == "REVISION_CONFLICT" and e["retryable"] is False and "knowledge_read" in e["next"], e
+    now = await call("knowledge_read", **key)
+    assert (now["revision"], now["fact"]) == (2, "갱신 본문")
+    # E3
+    missing = "00000000-0000-5000-8000-000000000000"
+    assert (await call("knowledge_read", space="gamestudio", id=missing, fail=True))["code"] == "NOT_FOUND"
+    assert (await call("knowledge_read", space="nospace", id=row["id"], fail=True))["code"] == "NOT_FOUND"
+    # E4
+    other = await call("knowledge_write", space="gamestudio", subject="오류 코드", relation="검증",
+                       target="삭제 대상", fact="지울 본문", source="test:wo06")
+    await call("knowledge_delete", space="gamestudio", id=other["id"], revision=1)
+    e = await call("knowledge_update", space="gamestudio", id=other["id"], revision=2, fact="x", fail=True)
+    assert e["code"] == "DELETED" and "knowledge_restore" in e["next"], e
+    e = await call("knowledge_link", **key, relation="Related", target_id=other["id"], fail=True)
+    assert e["code"] in ("NOT_FOUND", "DELETED"), e
+    # E5
+    e = await call("knowledge_remember", space="gamestudio", subject="오류 코드 결정", relation="Decision",
+                   target="A", fact="A로 한다", source="test:wo06", replaces=row["id"], fail=True)
+    assert e["code"] == "INVALID_ARGUMENT" and "replaces" in e["message"], e
+    assert not await call("knowledge_search", query="오류 코드 결정", spaces=["gamestudio"], relation="Decision")
+    assert (await call("knowledge_audit", space="gamestudio", limit=501, fail=True))["code"] == "INVALID_ARGUMENT"
+    # E6: the CLI prints the same contract on stderr and exits 1.
+    cli = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("kg.py")), "knowledge_update", "--space", "gamestudio",
+         "--id", row["id"], "--revision", "1", "--fact", "stale"],
+        env={**os.environ, "KG_URL": URL, "KG_AGENT": "wo06-cli"}, capture_output=True, text=True, timeout=60,
+    )
+    out = json.loads(cli.stderr)
+    assert cli.returncode == 1 and out["code"] == "REVISION_CONFLICT" and out["retryable"] is False, cli.stderr
+    assert out["tool"] == "knowledge_update" and out["next"], out
+    assert (await call("knowledge_read", **key))["revision"] == 2
+
+
 async def open_access(call):
     assert {"gamestudio", "personal", "project:alpha"} <= set(await call("space_list"))
     await call("space_create", space="gamestudio")
@@ -198,8 +248,10 @@ async def main():
     await exercise(lifecycle)
     await exercise(decisions)
     await exercise(open_access, Authorization="Bearer ignored-by-kg42")
+    await exercise(errors)
     print(
-        "Decisions, revisions, audit, isolation, stale writes, links, Korean search and open LAN access OK"
+        "Decisions, revisions, audit, isolation, stale writes, links, Korean search, open LAN access"
+        " and actionable errors OK"
     )
 
 

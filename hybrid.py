@@ -1,6 +1,7 @@
 import asyncio
 import time
 from collections import OrderedDict
+from errors import Overloaded
 from provider import Provider, Unavailable, sanitize
 from import_studio import redact
 from sync_vectors import Sync
@@ -12,10 +13,6 @@ def fuse(a, b):
         for i, key in enumerate(ids):
             weights[key] = weights.get(key, 0) + 1 / (10 + i)
     return sorted(weights, key=weights.get, reverse=True)
-
-
-class Busy(RuntimeError):
-    """Too many distinct searches are still running, including abandoned ones."""
 
 
 class Engine:
@@ -76,7 +73,7 @@ class Engine:
         else:
             if len(self.flights) >= self.max_flights:
                 self.metrics["busy"] += 1
-                raise Busy("Too many concurrent searches; retry shortly")
+                raise Overloaded("Too many concurrent searches; retry shortly")
             flight = asyncio.create_task(self._run(epoch, key))
             self.flights[epoch, key] = flight
             self.metrics["flights"] += 1

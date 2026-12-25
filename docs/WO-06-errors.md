@@ -1,6 +1,6 @@
 # WO-06 에이전트가 조치할 수 있는 MCP 오류
 
-상태: 기획 확정 · 설계 확정 · 구현 미착수 · 라이브 검증 미착수
+상태: 기획 확정 · 설계 확정 · 구현 완료 · 라이브 검증 완료(개발) · 운영 반영 승인 대기
 
 ## 1. 기획
 
@@ -23,7 +23,7 @@ MCP와 CLI 양쪽에서 코드와 다음 행동을 식별할 수 있다. 충돌�
 
 ## 2. 설계
 
-오류 본문: `{"code", "message", "retryable", "next"}`. `message`는 서버가 직접 만든 고정 문장만 담는다.
+오류 본문: `{"code", "message", "retryable", "next"}`. `message`는 서버가 직접 만든 고정 문장만 담는다. MCP SDK가 오류 문장 앞에 `Error executing tool <name>: `을 붙이므로 MCP 응답 텍스트는 `Error executing tool <name>: {JSON}`이다. `kg` CLI는 이 JSON을 꺼내 stderr에 `{"error": message, "tool", "code", "retryable", "next"}`로 낸다.
 
 | code | 발생 | retryable | next |
 |---|---|---|---|
@@ -46,3 +46,17 @@ MCP와 CLI 양쪽에서 코드와 다음 행동을 식별할 수 있다. 충돌�
 | E5 | MCP | `knowledge_remember`에 `replaces`만 전달, 범위 밖 limit | `INVALID_ARGUMENT`, 기록 생성 없음 |
 | E6 | CLI(`kg.py`, 격리 서버) | 오래된 revision 수정 | 종료 1, stderr JSON에 `code`·`retryable`·`next` |
 | E7 | 회귀 | 웹 409·400 응답, 기존 테스트 | 변화 없음 |
+
+## 3. 검증 결과 (2026-12-25)
+
+| 시나리오 | 결과 | 근거 |
+|---|---|---|
+| E1 | 통과 | `test_errors` 4 |
+| E2–E5 | 통과 | `test_live.errors`: 충돌 후 revision 2·본문 불변, 없는 ID·없는 공간 `NOT_FOUND`, 삭제 기록 수정 `DELETED`·링크 `NOT_FOUND`, `replaces`만 전달 `INVALID_ARGUMENT`(기록 생성 없음), 범위 밖 limit `INVALID_ARGUMENT` |
+| E6 | 통과 | 격리 서버에 `kg.py knowledge_update` 오래된 revision: 종료 1, stderr `{"error","tool","code":"REVISION_CONFLICT","retryable":false,"next"}` |
+| E7 | 통과 | `dev.py verify` 종료 0(unittest 96 OK, 브라우저 충돌·복원 PASS, 50 클라이언트) |
+| 라이브 | 통과 | 개발 서버(LAN 18743): 원시 MCP `tools/call`이 `isError:true`와 `NOT_FOUND`·`INVALID_ARGUMENT` 본문을 반환. `kg` CLI 충돌 출력 확인, 기록 revision 불변 |
+
+구현 중 발견: `kg.py`의 `fail(message, code, **extra)`가 추가 항목 `code`와 이름이 겹쳐 오류 출력 대신 `TypeError`로 끝났다(기존 MCP 프로토콜 오류 경로도 같은 문제). 매개변수를 `exit_code`로 바꿨다.
+
+남은 점: 운영 OMP 세션에서의 표시는 운영 반영 후 확인한다. 웹 API 상태 코드(409/400)는 바꾸지 않았다.

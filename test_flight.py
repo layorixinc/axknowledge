@@ -7,7 +7,8 @@ from unittest import mock
 import numpy as np
 import httpx2 as httpx
 import provider as provider_module
-from hybrid import Busy, Engine
+from errors import Overloaded
+from hybrid import Engine
 from provider import Provider, Unavailable
 
 
@@ -169,7 +170,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await orphan
         self.assertEqual(self.engine.metrics["outstanding"], 2)
-        with self.assertRaises(Busy):
+        with self.assertRaises(Overloaded):
             await self.engine.search(["a"], "x", 3, None, "local")
         self.assertEqual(self.engine.metrics["busy"], 1)
         self.store.gate.set()

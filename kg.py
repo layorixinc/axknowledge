@@ -40,9 +40,9 @@ def emit(value: Any, stream=sys.stdout) -> None:
     stream.flush()
 
 
-def fail(message: str, code: int, **extra: Any) -> int:
+def fail(message: str, exit_code: int, **extra: Any) -> int:
     emit({"error": message, **extra}, sys.stderr)
-    return code
+    return exit_code
 
 
 # ---------------------------------------------------------------------------
@@ -444,6 +444,18 @@ def tool_to_json(tool: Any) -> dict[str, Any]:
     return out
 
 
+def error_body(payload: Any) -> dict[str, Any] | None:
+    """WO-06: the server's {code, message, retryable, next}; the MCP SDK prefixes the text with
+    "Error executing tool <name>: "."""
+    if not isinstance(payload, str) or "{" not in payload:
+        return None
+    try:
+        body = json.loads(payload[payload.index("{") :])
+    except json.JSONDecodeError:
+        return None
+    return body if isinstance(body, dict) and {"code", "message"} <= body.keys() else None
+
+
 async def call(client, name: str, arguments: dict[str, Any], tools: list[Any] | None = None) -> Any:
     if tools is None:
         tools = await list_all_tools(client)
@@ -453,6 +465,10 @@ async def call(client, name: str, arguments: dict[str, Any], tools: list[Any] | 
     result = await client.call_tool(name, coerce_arguments(arguments, tool))
     payload = result_payload(result)
     if result.is_error:
+        body = error_body(payload)
+        if body:
+            detail = {k: v for k, v in body.items() if k != "message"}
+            raise CliError(body["message"], EXIT_TOOL, tool=name, **detail)
         message = payload if isinstance(payload, str) else "tool returned an error"
         raise CliError(message, EXIT_TOOL, tool=name, result=payload if not isinstance(payload, str) else None)
     return payload

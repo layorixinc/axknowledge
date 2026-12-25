@@ -2,6 +2,8 @@ import json
 import re
 from pathlib import Path
 
+from errors import Conflict, NotFound
+
 
 RULES = Path.home() / '.local/share/knowledge-service/projects.json'
 
@@ -56,7 +58,7 @@ def remember(store, space, values, replaces, revision):
             old = active[0]
             ref = dict(id=old['id'], revision=old['revision'])
             if replaces is not None and (replaces != old['id'] or revision != old['revision']):
-                raise ValueError('Revision conflict; read current record first')
+                raise Conflict('Revision conflict; read current record first')
             if old['target'] == fields['target'] and old['fact'].split() == fields['fact'].split():
                 return dict(status='duplicate', **ref)
             if replaces is None:
@@ -66,7 +68,7 @@ def remember(store, space, values, replaces, revision):
         elif same:
             return dict(status='deleted', ids=[c['id'] for c in same], instruction='Inspect history; explicit restore required')
         elif replaces is not None:
-            raise ValueError('No matching current claim to replace')
+            raise NotFound('No matching current claim to replace')
         else:
             result = store.write(space, fields)
             if result['deleted'] or any(result[k] != v for k, v in fields.items()):

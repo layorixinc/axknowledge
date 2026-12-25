@@ -6,6 +6,7 @@ import threading
 from collections import defaultdict
 from contextvars import ContextVar
 from retrieval import asks_cause, words, expand, candidates, identifiers, query_words, rank
+from errors import Conflict, Deleted, NotFound
 from relations import suggest
 from segments import parse as parse_segment, source_file
 import uuid
@@ -117,7 +118,7 @@ class Knowledge:
     def graph(self, space):
         key = name(space)
         if space not in self.spaces():
-            raise ValueError("Unknown space")
+            raise NotFound("Unknown space")
         return self.db.select_graph(key)
 
     @synchronized
@@ -223,7 +224,7 @@ class Knowledge:
             .result_set
         )
         if not rows:
-            raise ValueError("Record or revision not found")
+            raise NotFound("Record or revision not found")
         return unpack(space, rows[0])
 
     def history(self, space, cid):
@@ -237,7 +238,7 @@ class Knowledge:
             .result_set
         )
         if not rows:
-            raise ValueError("Record not found")
+            raise NotFound("Record not found")
         return [dict(unpack(space, row[:5]), actor=json.loads(row[5] or "null"),
                      operation=row[6] or "legacy") for row in rows]
 
@@ -270,7 +271,7 @@ class Knowledge:
             raise ValueError("Invalid version")
         data = self.read(space, cid, version)
         if data["deleted"]:
-            raise ValueError("Deleted revision; restore a live version")
+            raise Deleted("Deleted revision; restore a live version")
         if not (patch or delete or version):
             raise ValueError("No changes provided")
         item = prepare(space, {**data, **(patch or {})})
@@ -290,7 +291,7 @@ class Knowledge:
             .result_set
         )
         if not rows:
-            raise ValueError("Revision conflict; read current record first")
+            raise Conflict("Revision conflict; read current record first")
         self.refresh(space, [(cid, delete, item["body"])])
         return unpack(space, rows[0])
 
@@ -310,7 +311,7 @@ class Knowledge:
             query += """CREATE (:Audit {cid:$left,target:$right,relation:$rel,actor:$actor,
                         at:$at,operation:$op}) RETURN a.id"""
             if not g.query(query, args).result_set:
-                raise ValueError("Active records or link not found")
+                raise NotFound("Active records or link not found")
         return dict(
             space=space,
             id=cid,
@@ -322,7 +323,7 @@ class Knowledge:
     @synchronized
     def neighbors(self, space, cid):
         if self.read(space, cid)["deleted"]:
-            raise ValueError("Deleted record")
+            raise Deleted("Deleted record")
         g = self.graph(space)
         links = g.ro_query(
             """MATCH (a:Claim {id:$id})-[l:LINK]-(b:Claim)-[:HAS]->(y:Version)
@@ -347,7 +348,7 @@ class Knowledge:
             raise ValueError("Use limit 1..20")
         row = self.read(space, cid)
         if row["deleted"]:
-            raise ValueError("Deleted record")
+            raise Deleted("Deleted record")
         file = source_file(row["source"])
         result = {k: row[k] for k in ("id", "revision", "source")} | dict(file=file, candidates=[])
         if not file:
