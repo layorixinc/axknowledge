@@ -44,6 +44,8 @@ DELETE_RATIO = 0.25
 MAX_ERRORS = 10
 CHUNK = re.compile(r"#(\d+)/\d+$")
 SHA = re.compile(r"sha256=([0-9a-f]{16,64})")
+EXTRACTOR = re.compile(r"extractor=(\S+)")
+FIRST_EXTRACTOR = "import_studio/1"  # state entries written before extractors were recorded
 SUSPICIOUS = re.compile(
     r"(?i)(?:sk-(?:or-)?[a-z0-9_-]{24,}|bearer\s+[a-z0-9_.-]{24,}|-----BEGIN [A-Z ]*PRIVATE KEY|[?&](?:token|x-amz-signature|access_token|api_key)=\S{8,}|AIza[\w-]{30,})"
 )
@@ -70,6 +72,11 @@ def file_of(rec: dict) -> str:
 
 def file_sha(rec: dict) -> str | None:
     m = SHA.search(rec["source"])
+    return m.group(1) if m else None
+
+
+def extractor_of(rec: dict) -> str | None:
+    m = EXTRACTOR.search(rec["source"])
     return m.group(1) if m else None
 
 
@@ -115,8 +122,31 @@ class Plan:
         return len(self.adds) + len(self.updates) + len(self.deletes) + len(self.revives)
 
 
+def extractor_only(entries: dict[str, dict], current: dict[str, dict]) -> set[str]:
+    """Files whose bytes are unchanged but were cut by a different extractor version.
+
+    Re-splitting them would rewrite every part of every multi-part file (WO-03), so their
+    existing records stay until the file itself changes.
+    """
+    old: dict[str, set] = {}
+    for e in entries.values():
+        if e["status"] != DELETED:
+            old.setdefault(e["file"], set()).add((e.get("sha"), e.get("extractor", FIRST_EXTRACTOR)))
+    new: dict[str, set] = {}
+    for rec in current.values():
+        new.setdefault(file_of(rec), set()).add((file_sha(rec), extractor_of(rec)))
+    return {
+        f for f in old.keys() & new.keys()
+        if {s for s, _ in old[f]} == {s for s, _ in new[f]} and old[f] != new[f]
+    }
+
+
 def make_plan(entries: dict[str, dict], current: dict[str, dict]) -> Plan:
     plan = Plan()
+    kept = extractor_only(entries, current)
+    plan.unchanged += sum(file_of(r) in kept for r in current.values())
+    current = {k: r for k, r in current.items() if file_of(r) not in kept}
+    entries = {k: e for k, e in entries.items() if e["file"] not in kept}
     for key, rec in current.items():
         entry = entries.get(key)
         if entry is None:
@@ -187,7 +217,8 @@ def save_state(path: Path, state: dict) -> None:
 
 
 def entry_for(rec: dict, cid: str, revision: int, status: str, digest: str) -> dict:
-    return dict(id=cid, rev=revision, status=status, hash=digest, file=file_of(rec), sha=file_sha(rec))
+    return dict(id=cid, rev=revision, status=status, hash=digest, file=file_of(rec), sha=file_sha(rec),
+                extractor=extractor_of(rec))
 
 
 # ---------------------------------------------------------------------------

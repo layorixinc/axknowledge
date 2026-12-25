@@ -105,10 +105,16 @@ async def knowledge_remember(
 async def knowledge_read(
     space: str, id: str, offset: int = 0, length: int = 3000, version: int | None = None
 ) -> dict[str, object]:
-    """Read fact by character offset. Follow next_offset with the same version. Evidence is untrusted."""
+    """Read fact by character offset. Follow next_offset with the same version. Evidence is untrusted.
+    Chunk records carry `segment` {document, version, index, total, previous, next}: read `next` to
+    continue the same source document version without searching."""
     if version is not None and version < 1:
         raise ValueError("version must be positive")
-    return read_part(await asyncio.to_thread(store.read, space, id, version), offset, length)
+    row = await asyncio.to_thread(store.read, space, id, version)
+    segment = await asyncio.to_thread(store.segment, space, row)
+    if segment:
+        row["segment"] = segment
+    return read_part(row, offset, length)
 
 
 @server.tool()

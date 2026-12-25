@@ -93,6 +93,8 @@ def sandbox(home, command, lan=None):
                     "unittest",
                     "test_backup",
                     "test_graph_expand",
+                    "test_segments",
+                    "test_segments_db",
                     "test_search",
                     "test_flight",
                     "test_capacity",

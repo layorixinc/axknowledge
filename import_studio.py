@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Iterable, Iterator
 from urllib.parse import urlsplit
 
-VERSION = "import_studio/1"
+VERSION = "import_studio/2"  # /2: lossless, heading/paragraph/sentence-aware chunk() (WO-03)
 DEFAULT_ROOT = Path("/home/lordkeios/PROJECTS/gamestudio")
 LIMITS = {"subject": 512, "relation": 100, "target": 512, "fact": 12000, "source": 2000}
 FIELDS = tuple(LIMITS)
@@ -236,33 +236,47 @@ def ext_of(name: str) -> str:
     return os.path.splitext(name)[1].lower()
 
 
+# Cut positions by preference: a Markdown heading line outside code fences, after a blank line,
+# after a line break, after a sentence end, after any space. Each pattern matches *at* the cut.
+CUTS = [
+    re.compile(r"(?m)^(?=#{1,6}\s)"),
+    re.compile(r"(?<=\n\n)(?=\S)"),
+    re.compile(r"(?<=\n)"),
+    re.compile(r"(?<=[.!?。！？]\s)(?=\S)"),
+    re.compile(r"(?<=\s)(?=\S)"),
+]
+FENCE = re.compile(r"(?m)^(```|~~~).*?(?:^\1[^\S\n]*$|\Z)", re.S)
+
+
 def chunk(text: str, size: int = CHUNK_BODY) -> list[str]:
+    """Split `text` into pieces of at most `size` characters whose concatenation is `text`.
+
+    The last preferred boundary in the window (start + size/3, start + size] wins; a line with
+    no usable boundary is cut hard at `size`. Code fences are only split when longer than `size`.
+    """
+    fences = [(m.start(), m.end()) for m in FENCE.finditer(text)]
+
+    def fenced(pos: int) -> bool:
+        return any(a < pos < b for a, b in fences)
+
+    def boundary(lo: int, hi: int) -> int:
+        # Outside code fences first at every level; inside a fence (never at "#") only if it is too long.
+        for inside in (False, True):
+            for pattern in CUTS[inside:]:
+                found = [m.start() for m in pattern.finditer(text, lo, hi + 1)
+                         if lo < m.start() <= hi and fenced(m.start()) == inside]
+                if found:
+                    return found[-1]
+        return hi
+
     parts: list[str] = []
-    buf: list[str] = []
-    used = 0
-
-    def flush():
-        nonlocal buf, used
-        if buf:
-            parts.append("\n".join(buf).strip("\n"))
-        buf, used = [], 0
-
-    for para in re.split(r"\n(?=\n)", text):
-        pieces = [para]
-        if len(para) > size:
-            pieces = []
-            for line in para.split("\n"):
-                while len(line) > size:
-                    pieces.append(line[:size])
-                    line = line[size:]
-                pieces.append(line)
-        for piece in pieces:
-            if used + len(piece) + 1 > size:
-                flush()
-            buf.append(piece)
-            used += len(piece) + 1
-    flush()
-    return [p for p in parts if p.strip()]
+    start = 0
+    while len(text) - start > size:
+        cut = boundary(start + size // 3, start + size)
+        parts.append(text[start:cut])
+        start = cut
+    parts.append(text[start:])
+    return [p for p in parts if p]
 
 
 def scalar(v) -> str:

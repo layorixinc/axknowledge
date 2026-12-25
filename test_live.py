@@ -165,6 +165,18 @@ async def open_access(call):
     assert await call("knowledge_search", query="PX45", spaces=["personal", "gamestudio"])
     assert (await call("knowledge_metrics"))["peak"] >= 1
     await call("knowledge_audit", space="gamestudio", limit=501, fail=True)
+    # WO-03: chunk records expose their neighbours in knowledge_read and their position in search.
+    src = "gamestudio:docs/seg.md chunk={}/2 sha256=" + "ef" * 8 + " bytes=1 extractor=import_studio/2"
+    parts = [
+        await call("knowledge_write", space="gamestudio", subject="세그먼트", relation="documents",
+                   target=f"docs/seg.md#{i}/2", fact=f"이어 읽기 조각 {i}", source=src.format(i))
+        for i in (2, 1)
+    ]
+    head = await call("knowledge_read", space="gamestudio", id=parts[1]["id"])
+    assert head["segment"] == dict(document="docs/seg.md", version="ef" * 8, index=1, total=2,
+                                   previous=None, next=parts[0]["id"]), head["segment"]
+    found = await call("knowledge_search", query="이어 읽기 조각", spaces=["gamestudio"], mode="local")
+    assert {r["segment"]["index"] for r in found if r["id"] in {p["id"] for p in parts}} == {1, 2}
 
 
 async def main():

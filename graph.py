@@ -6,6 +6,7 @@ import threading
 from collections import defaultdict
 from contextvars import ContextVar
 from retrieval import words, expand, candidates, rank
+from segments import parse as parse_segment
 import uuid
 from datetime import UTC, datetime
 from functools import wraps
@@ -135,6 +136,16 @@ class Knowledge:
             *(" ".join(tokens(t)) for t in (title, d["fact"], d["source"])),
         )
 
+    @classmethod
+    def insert(cls, idx, cid, d):
+        idx.execute("INSERT INTO docs VALUES(?,?,?,?,?)", cls.entry(cid, d))
+        seg = parse_segment(d["source"])
+        if seg:
+            idx.execute(
+                "INSERT INTO segments VALUES(?,?,?,?)",
+                (cid, seg["document"], seg["version"], seg["index"]),
+            )
+
     def refresh(self, space, rows):
         idx = self.indexes.get(space)
         if idx is None:
@@ -142,14 +153,30 @@ class Knowledge:
         try:
             for cid, deleted, body in rows:
                 idx.execute("DELETE FROM docs WHERE id=?", (cid,))
+                idx.execute("DELETE FROM segments WHERE id=?", (cid,))
                 if not deleted:
-                    idx.execute(
-                        "INSERT INTO docs VALUES(?,?,?,?,?)",
-                        self.entry(cid, json.loads(body)),
-                    )
+                    self.insert(idx, cid, json.loads(body))
         except Exception:
             self.indexes.pop(space).close()
             raise
+
+    def segment(self, space, row):
+        """WO-03: position of a chunk record and its active neighbours in the same source version."""
+        seg = parse_segment(row["source"])
+        if not seg:
+            return None
+        with self.locks[space]:
+            idx = self.index(space)
+
+            def neighbour(i):
+                found = idx.execute(
+                    "SELECT id FROM segments WHERE document=? AND version=? AND idx=? ORDER BY id LIMIT 1",
+                    (seg["document"], seg["version"], i),
+                ).fetchone()
+                return found[0] if found else None
+
+            return dict(seg, previous=neighbour(seg["index"] - 1) if seg["index"] > 1 else None,
+                        next=neighbour(seg["index"] + 1) if seg["index"] < seg["total"] else None)
 
     @synchronized
     def batch(self, space, items):
@@ -315,11 +342,12 @@ class Knowledge:
             idx.execute(
                 "CREATE VIRTUAL TABLE docs USING fts5(id UNINDEXED,rel UNINDEXED,title,body,source)"
             )
-            rows = claim_rows(self.graph(space), CURRENT + "RETURN c.id,v.body")
-            idx.executemany(
-                "INSERT INTO docs VALUES(?,?,?,?,?)",
-                (self.entry(cid, json.loads(raw)) for cid, raw in rows),
+            idx.execute(
+                "CREATE TABLE segments(id TEXT PRIMARY KEY, document TEXT, version TEXT, idx INTEGER)"
             )
+            idx.execute("CREATE INDEX segment_order ON segments(document, version, idx)")
+            for cid, raw in claim_rows(self.graph(space), CURRENT + "RETURN c.id,v.body"):
+                self.insert(idx, cid, json.loads(raw))
             self.indexes[space] = idx
         return self.indexes[space]
 
@@ -403,7 +431,12 @@ class Knowledge:
                 if cid not in direct and direct and not intent and len(terms) > 3:
                     score *= 0.45
                 hits.append((score + related.get(cid, 0), d))
-        return [
+        found = [
             d
             for _, d in sorted(hits, key=lambda pair: (-pair[0], pair[1]["id"]))[:limit]
         ]
+        for d in found:
+            seg = parse_segment(d["source"])
+            if seg:
+                d["segment"] = dict(index=seg["index"], total=seg["total"])
+        return found

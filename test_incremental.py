@@ -13,13 +13,13 @@ import kg
 from graph import FIELDS, prepare
 
 
-def rec(path, text, chunk=1, chunks=1, sha="ab" * 8):
+def rec(path, text, chunk=1, chunks=1, sha="ab" * 8, extractor="import_studio/1"):
     return dict(
         subject="gamestudio:docs",
         relation="Documents",
         target=f"{path}#{chunk}/{chunks}",
         fact=text,
-        source=f"gamestudio:{path} chunk={chunk}/{chunks} sha256={sha} bytes=1 extractor=import_studio/1",
+        source=f"gamestudio:{path} chunk={chunk}/{chunks} sha256={sha} bytes=1 extractor={extractor}",
     )
 
 
@@ -163,6 +163,22 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(summary["applied"]["deleted"], 0)
         self.assertEqual(self.entry("a.md")["id"], cid)
         self.assertEqual(self.server.row(cid)["target"], "a.md#1/2")
+
+    def test_new_extractor_leaves_unchanged_files_alone(self):
+        # WO-03: a new splitter re-cuts every multi-part file; same source bytes must not churn records.
+        old = [rec("a.md", f"A{i}", i, 3) for i in (1, 2, 3)] + [rec("b.md", "B")]
+        self.initialize(old)
+        self.server.calls.clear()
+        self.records = [rec("a.md", f"a{i}", i, 2, extractor="import_studio/2") for i in (1, 2)]
+        self.records.append(rec("b.md", "B2", sha="cd" * 8, extractor="import_studio/2"))
+        summary = self.run_sync()
+        self.assertEqual(summary["plan"], dict(add=0, update=1, delete=0, revive=0, unchanged=2, user_owned=0))
+        self.assertEqual(summary["files"]["changed"]["paths"], ["b.md"])
+        self.assertEqual([c[0] for c in self.server.mutations()], ["update"])
+        self.assertEqual(self.entry("a.md", 3)["status"], inc.LIVE)
+        self.server.calls.clear()
+        self.assertNotIn("applied", self.run_sync())
+        self.assertEqual(self.server.calls, [])
 
     # -------------------------------------------------------------- apply
 
