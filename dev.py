@@ -110,7 +110,13 @@ def sandbox(home, command, lan=None):
                 )
         finally:
             proc.terminate()
-            proc.wait(timeout=25)
+            # Open browser long-polls (`changes`, up to 15 s) delay a graceful exit; a supervisor
+            # may SIGKILL this process meanwhile and skip removing the database container below.
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
     finally:
         subprocess.run(
             ["docker", "rm", "-f", db], check=True, stdout=subprocess.DEVNULL
