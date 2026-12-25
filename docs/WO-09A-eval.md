@@ -74,9 +74,17 @@ AUC: 같은 세트 안에서 관련 결과의 점수가 그 밖의 결과보다 
 
 **답 없음 신호:** 답 없는 독립 4문항의 1위 점수는 1.116·0.426·0.585·결과 없음이고, 답 있는 20문항의 1위 점수(0.288–1.056)와 겹친다. 1위 결과의 질문 단어 일치율(0.46·0.33·0.30)도 답 있는 문항(0.10–1.00)과 겹친다. 그래서 점수 하나로 "관련 결과 없음"을 판정할 수 없다. 대신 결과마다 **어떤 질문 단어가 없는지(`unmatched`)**를 보여 준다. 예: Rokoko 질문의 1위에는 `rokoko`·`모션캡처`가 없다.
 
-## 5. 구현 (2026-12-26, 개발 검증 완료 · 운영 반영 승인 대기)
+## 5. 구현 (2026-12-26, 개발 검증 완료 · 운영 반영 완료)
 
 - **점수·일치 정보 공개:** MCP `knowledge_search`와 웹 검색 결과마다 `score`(한 검색 안에서만 비교하는 로컬 순위 점수), `matched`, `unmatched`. 공유 엔티티로 끌려온 이웃은 `matched: []`로 드러난다.
 - **과거 revision 검색:** `knowledge_search(revisions="all")`, 웹 "이전 버전 포함". 삭제되지 않은 기록의 과거 버전(운영 68건)을 별도 메모리 색인으로 검색한다. 결과에 `superseded: true`, 그 버전의 `revision`, `current_revision`. 읽기는 `knowledge_read(version=…)`. 삭제된 기록의 버전은 넣지 않는다. 같은 내용이면 현재본이 앞서도록 과거본 점수에 0.9를 곱한다. 과거본은 벡터가 없어 `revisions=all`은 항상 로컬 검색이다(`reason: past_revisions_local`). 과거 색인은 첫 사용 때 만들고 기록이 바뀌면 버린다.
 - **웹 검색 옵션:** 관계 필터, 결과 수(10/25/50), 이전 버전 포함. 결과 행에 점수, 과거본 표시(`이전 r1 · 현재 r2`), 일치/없음 단어. 결과 그래프는 과거본과 현재본이 함께 나와도 기록당 노드 하나.
 - **검증:** `test_revisions`(6, 기본은 현재본만·과거본만 가진 문장 찾기·삭제 기록 제외·변경 후 과거본 반영·관계 필터·잘못된 옵션), `test_search`·`test_search_rank`(점수·일치), `test_live`(MCP 점수·일치), `web/test.mjs`(점수 표시, 관계 필터, 과거본 검색 API와 화면). `dev.py verify` 종료 0(unittest 112 OK, 브라우저 PASS). 개발 서버 실제 Chrome 조작: `evidence/wo09-search-options.png`.
+
+### 운영 반영 (사용자 승인 2026-12-26)
+
+- 사전 점검: 운영 배포 파일이 직전 배포본과 일치. 백업 `knowledge-20261225T163859031514Z` 성공·격리 복구 검증(공간 26, Claim 17,926, 버전 17,994, 벡터 17,523).
+- 롤백 사본 `~/.local/share/knowledge-backups/rollback-wo09-20261226T013936.tar.gz`(교체 전 파일과 `web/dist`, 0600). 새 파일 `test_revisions.py`.
+- 배포: `graph.py`, `hybrid.py`, `retrieval.py`, `server.py`, `studio.py`, 웹 소스 4개, 테스트. 기존 파일 권한 유지. 운영 디렉터리에서 웹 빌드, 단위 테스트 OK, `knowledge-service` 재시작.
+- 점검: 서비스 active, 웹 200, `kg doctor` 정상. `kg` 검색 결과에 `score`·`matched`·`unmatched`. `project:energyblast`에서 "고도 4.8" + `revisions=all`: 현재 결정 `db381cd6` r2(0.89) 다음에 과거 결정 r1(`superseded`, `current_revision: 2`, 0.80). 운영 웹(실제 Chrome, 읽기만)에서 같은 결과가 점수·`이전 r1 · 현재 r2` 표시와 함께 나오고 페이지 오류 없음.
+- 관찰(미수정): 일치 정보에서 질의 정규화의 빈틈이 보인다. "로완은 뼈가 몇 개야?"에서 `뼈가`·`개야`가 조사·어미를 떼지 못한 채 남고, "고도"(Godot)는 별칭이 없어 `없음 고도`, "4.8"은 `4`·`8`로 나뉜다. WO-09 B(질의 재작성) 또는 공개 세트 기반 튜닝 과제로 남긴다.
