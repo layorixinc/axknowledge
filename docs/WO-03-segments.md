@@ -1,6 +1,6 @@
 # WO-03 레코드 분할과 원문 이어 읽기
 
-상태: 기획 확정 · 에셋 완료 · 설계 확정 · 구현 미착수 · 라이브 검증 미착수
+상태: 기획 확정 · 에셋 완료 · 설계 확정 · 구현 완료 · 라이브 검증 완료(개발) · 운영 반영·레거시 재매핑 실행은 승인 대기
 
 ## 1. 기획
 
@@ -83,7 +83,7 @@
 
 ### 3.4 증분 수집 (`incremental.make_plan`)
 
-- 파일의 원문 해시 집합이 상태 파일과 같으면 그 파일의 현재 레코드와 상태 항목을 계획에서 제외하고 `unchanged`로 센다. 분할기·추출기 변경이 그대로인 원문의 레코드를 고치거나 지우지 않는다.
+- 파일의 원문 해시 집합이 상태 파일과 같고 **추출기 버전만 다르면** 그 파일의 현재 레코드와 상태 항목을 계획에서 제외하고 현재 레코드 수를 `unchanged`로 센다. 분할기 교체(`import_studio/1` → `/2`)가 그대로인 원문의 레코드를 고치거나 지우지 않는다. 추출기 버전이 같으면 기존 계약(본문이 다르면 수정)을 그대로 따른다. 상태 항목에 `extractor`를 기록하고, 없던 항목은 `import_studio/1`로 본다.
 - 원문이 바뀐 파일은 지금처럼 `#i` 위치로 대응(수정·추가·삭제)한다.
 
 ### 3.5 레거시 재매핑 (`remap_legacy.py`)
@@ -109,3 +109,22 @@
 | T10 | 단위 `test_incremental.py` | 원문 해시 그대로 분할 결과만 바뀐 파일 | 추가·수정·삭제 0, unchanged 집계 |
 | T11 | MCP `test_live.py` | `knowledge_read` 응답 `segment` | 계약 확인 |
 | L1 | 라이브 | 개발 서버에 `long-report.md` 수집 조각과 레거시 픽스처 적재, `kg read`로 처음부터 `segment.next`를 따라 끝까지 읽기 | 원문 복원 |
+
+## 4. 검증 결과
+
+| 시나리오 | 결과 | 근거 |
+|---|---|---|
+| 구현 전 실패 | 확인 | `test_segments` 모듈 없음, `test_segments_db` `remap_legacy` 없음, `test_incremental` 신규 테스트 update 3·delete 1 |
+| T1–T4, T9 | 통과 | `test_segments` 13개. 픽스처 분할: 4,863 / 3,559 / 5,980 / 3,768 / 6,000 / 1,333자, 경계는 `## 코드` 앞, `## 긴 문단` 앞, 문장 끝, `## 공백 없는 줄` 앞, 공백 없는 줄 6,000자 절단 |
+| T5–T8 | 통과 | `test_segments_db` 5개(임시 FalkorDB) |
+| T10 | 통과 | `test_incremental` 18개(기존 17 + 신규 1) |
+| T11 | 통과 | `test_live.py`(`dev.py verify`) |
+| 회귀 | 통과 | `dev.py verify` 종료 코드 0, unittest 65 OK, 단위 10/10, 브라우저 PASS, LAN 밖 거부 PASS |
+| 운영 데이터 계획(dry-run, 읽기 전용) | 28묶음 56조각 전부 정렬, 건너뜀 0 | 회귀 사례 순서 `821e92f7`("…옷·얼굴·") → `b0dfb16c`(제목 + "모자·배낭·검…") |
+| L1 | 통과 | 개발 서버(LAN)에 합성 보고서 6조각을 역순으로 기록하고 레거시 픽스처 2조각 적재. `remap_legacy` 계획 1묶음·적용 2·재실행 대상 0. 첫 조각부터 `segment.next`와 `next_offset`만 따라 13회 읽어 25,503자 원문과 완전히 일치. 레거시 조각 `part=1/2` → `part=2/2` 연결 |
+
+### 운영 반영 시 필요한 승인 (미실행)
+
+1. 코드 배포: `segments.py`, `remap_legacy.py`, `graph.py`, `server.py`, `import_studio.py`, `incremental.py`와 테스트. 데이터 변경 없음. 배포 직후부터 수집 조각 17,340건은 `segment`로 이어 읽을 수 있다(이미 `chunk=i/n sha256=` 형식).
+2. 레거시 재매핑: 운영 `gamestudio`의 레거시 절 조각 56건 `source`에 `part=i/n`을 붙이는 `knowledge_update` 56회(새 revision, 감사 기록, 되돌리기는 restore). `remap_legacy.py --db-port 16379 --url http://192.168.219.105:8742/mcp --root ~/PROJECTS/gamestudio --commit`.
+3. 증분 수집 재개(WO-02)는 별도. 분할기 변경으로 인한 대량 수정은 3.4 규칙으로 막혀 있다.
