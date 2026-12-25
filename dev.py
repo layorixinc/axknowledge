@@ -37,6 +37,8 @@ def sandbox(home, command, lan=None):
     )
     Path(os.environ["KG_HOME"]).mkdir(parents=True)
     with socket.socket() as sock:
+        # A browser's connection to the previous dev server can linger in TIME_WAIT for a minute.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind((bind, 0 if command == "verify" else 18743))
         port = sock.getsockname()[1]
     url = f"http://{bind}:{port}"

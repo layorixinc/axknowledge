@@ -1,6 +1,6 @@
 # WO-10 일괄 등록·일괄 연결 MCP 도구
 
-상태: 기획 확정 · 설계 확정 · 구현 미착수 · 라이브 검증 미착수
+상태: 기획 확정 · 설계 확정 · 구현 완료 · 라이브 검증 완료(개발) · 운영 반영 승인 대기
 
 ## 1. 기획
 
@@ -53,3 +53,14 @@
 | B5 | 단위 | 항목 0개·51개 | 요청 오류 |
 | B6 | MCP `test_live.py` | 두 도구 계약, 감사 작성자, 검색에 반영 | 표대로 |
 | L1 | 라이브 | 개발 서버에서 `kg knowledge_remember_many`·`knowledge_link_many` | 항목별 결과 |
+
+## 3. 검증 결과 (2026-12-26)
+
+| 시나리오 | 결과 | 근거 |
+|---|---|---|
+| B1–B5 | 통과 | `test_bulk` 5(격리 FalkorDB) |
+| B6 | 통과 | `test_live.bulk`: 항목 6개 → created 4·conflict 1·error 1, 재전송 duplicate, 검색 반영, 이력 작성자, 일괄 연결 linked·exists·error, 빈 요청 `INVALID_ARGUMENT` |
+| 회귀 | 통과 | `dev.py verify` 종료 0(unittest 117) |
+| L1 | 통과 | 개발 서버 `kg knowledge_remember_many`: ValidatedBy 2 created, 같은 주체 Decision 두 개 중 둘째 conflict, 민감정보 error → 재전송 duplicate 3·conflict 1·error 1. `kg knowledge_link_many`: linked 2·없는 대상 NOT_FOUND → 재전송 exists 2 |
+
+구현 중 발견·수정: `kg` CLI의 자동 옵션이 객체 배열(`--items`, `--links`)을 문자열로 보내 서버가 거절했다. 객체 배열 옵션은 JSON(배열 하나 또는 옵션마다 객체 하나)으로 받는다. 문자열 배열(`--spaces`)은 그대로다. 일반 경로 `kg call TOOL --json '{…}'`도 쓸 수 있다.

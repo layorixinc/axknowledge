@@ -329,8 +329,25 @@ def coerce_arguments(arguments: dict[str, Any], tool: Any | None) -> dict[str, A
                 value = int(value)
             except ValueError:
                 raise CliError(f"--{key.replace('_', '-')} must be an integer", EXIT_USAGE) from None
+        elif t == "array" and _schema_type((props.get(key) or {}).get("items") or {}) != "string":
+            value = _json_items(key, value)
         out[key] = value
     return out
+
+
+def _json_items(key: str, values: Any) -> list[Any]:
+    """Arrays of objects (e.g. knowledge_remember_many --items) take JSON: one array, or one object
+    per repeated option."""
+    if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+        return values
+    items: list[Any] = []
+    for text in values:
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            raise CliError(f"--{key.replace('_', '-')} takes JSON (an array or one object per option)", EXIT_USAGE) from None
+        items.extend(parsed if isinstance(parsed, list) else [parsed])
+    return items
 
 
 # ---------------------------------------------------------------------------

@@ -158,6 +158,8 @@ export default function GraphPanel({
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
+  /** True while the view still shows an automatic layout the user has not panned or zoomed. */
+  const follow = useRef(false);
   const [model, setModel] = useState<Model | null>(() => (root ? createModel(root) : null));
   const modelRef = useRef(model);
   modelRef.current = model;
@@ -300,7 +302,13 @@ export default function GraphPanel({
       if (container.current) container.current.style.cursor = "";
     });
     cyRef.current = cy;
-    const ro = new ResizeObserver(() => cy.resize());
+    // Until the user moves the view, keep an automatic layout fitted when the canvas resizes
+    // (e.g. the link list below loads after the graph).
+    cy.on("tapstart scrollzoom pinchzoom", () => (follow.current = false));
+    const ro = new ResizeObserver(() => {
+      cy.resize();
+      if (follow.current) cy.fit(undefined, 30);
+    });
     ro.observe(container.current);
     return () => {
       ro.disconnect();
@@ -342,6 +350,7 @@ export default function GraphPanel({
     if (!model || before.size <= 1) {
       // Search overview or a record's first view: whole-graph force layout.
       arrange(cy, false);
+      follow.current = true;
     } else {
       placeFresh(cy, fresh, parent);
       const view = cy.extent();
@@ -458,7 +467,11 @@ export default function GraphPanel({
           <button
             type="button"
             data-testid="graph-relayout"
-            onClick={() => cyRef.current && arrange(cyRef.current, true)}
+            onClick={() => {
+              if (!cyRef.current) return;
+              arrange(cyRef.current, true);
+              follow.current = true;
+            }}
             title="현재 그래프 전체를 겹치지 않게 다시 배치 (펼친 노드의 위치도 바뀝니다)"
           >
             자동 정리
