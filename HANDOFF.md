@@ -29,7 +29,7 @@
 ## 요청 흐름과 변경 시 주의점
 
 - LAN 접근은 `KG_HOST:KG_PORT`에 해당하는 정확한 Host와 HTTP Origin을 사용한다. KG-42부터 자격이 없다. LAN 밖 클라이언트는 403. `/mcp`는 Origin을 거부한다. 브라우저는 같은 출처의 `/api/<method>`에 POST JSON으로 요청하며 Origin이 정확히 일치해야 한다. localhost 별칭이나 별도 Vite 포트로 접속하면 Origin 검사가 맞지 않는다.
-- `spaces` → name/writable/cursor 목록. `browse` → 최신 또는 삭제본 25개씩. `search` → 단일 공간 최대 50개 요약. `neighbors` → 공유 관계(`offset`)와 직접 LINK(`link_offset`) 각 20개씩, 중심 요약 `center`(삭제 시 `null`)와 관련 노드. `entity` → 엔티티를 주체·대상으로 쓰는 활성 지식 20개씩. `read`는 전체 본문 최대 12,000자. `write/update/delete/history/restore/link/unlink/audit`는 기존 서비스 도구를 사용한다. CLI/MCP와 웹 검색 기본 모드가 다르다(웹 local, MCP auto).
+- `spaces` → name/cursor 목록. `browse` → 최신 또는 삭제본 25개씩. `search` → 단일 공간 최대 50개 요약. `neighbors` → 공유 관계(`offset`)와 직접 LINK(`link_offset`) 각 20개씩, 중심 요약 `center`(삭제 시 `null`)와 관련 노드. `entity` → 엔티티를 주체·대상으로 쓰는 활성 지식 20개씩. `read`는 전체 본문 최대 12,000자. `write/update/delete/history/restore/link/unlink/audit`는 기존 서비스 도구를 사용한다. CLI/MCP와 웹 검색 기본 모드가 다르다(웹 local, MCP auto).
 - `server.mutate`에서 커밋 후 인덱스·캐시 세대를 변경하고 공간별 Feed에 알린다. `changes`는 최대 15초 대기하는 롱폴링이다. 폴링 중 변경 시 즉시 응답하고 새 cursor로 재구독한다. 다중 워커 간 공유 이벤트 버스는 없다. 편집 중 다른 클라이언트가 저장하면 초안을 유지한다. 오래된 버전 저장은 409, LAN 밖·Host/Origin 불일치는 403, 과부하는 429. 클라이언트에서 임의로 최신 revision을 붙여 재시도하지 않는다.
 - KG-35 조사 당시 gamestudio 활성 Claim 17,522건, Entity 18,026개, 직접 LINK 0개였다. 현재 수치로 간주하지 말 것. 대량 조회는 10,000행 제한을 만났으므로 ID 정렬·페이지 처리·중복 및 누락 검사가 필요하다. `evidence/kg35-renderers.png`는 좌 Cytoscape.js, 우 Sigma.js, 위 150개 노드, 아래 전체 익명화 연결 구조. `evidence/kg38-studio.png`는 당시 운영 화면 예시다. 전체 렌더보다 검색·이웃 중심 탐색을 택했다. FalkorDB Browser가 직접 DB를 수정하면 서비스 이력·인덱스·권한을 우회한다.
 

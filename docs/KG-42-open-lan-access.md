@@ -1,6 +1,6 @@
 # KG-42 Knowledge LAN 개방 접근 (인증 제거, 보안은 후속 과제)
 
-상태: 기획 확정 · 에셋 완료 · 설계 확정 · 구현 미착수 · 라이브 검증 미착수
+상태: 기획 확정 · 에셋 완료 · 설계 확정 · 구현 완료 · 라이브 검증 완료 (개발 서버) · 운영 반영은 5절
 
 ## 1. 기획
 
@@ -91,3 +91,17 @@ LAN 안의 클라이언트(웹, OMP MCP, `kg` CLI)가 자격 없이 모든 공�
 | A7 | 웹 | 로그인 없이 목록·새 지식·충돌·링크·삭제·복원·검색·그래프 | 통과, 토큰 입력란 없음, 배지 표시 |
 | A8 | 부하 (`test_concurrency.py`) | 헤더 없는 50 클라이언트 CAS | 승자 1, actor `ip=127.0.0.1` |
 | A9 | 라이브 | LAN 개발 서버에서 다른 PC 주소로 Chrome 접속·편집, `kg` CLI(개발 `kg.py`)·raw MCP 호출 | 자격 없이 성공 |
+
+## 4. 검증 결과 (개발)
+
+| 시나리오 | 결과 | 근거 |
+|---|---|---|
+| 구현 전 실패 | 확인 | 테스트 교체 후 `dev.py verify`가 `test_live.py`에서 실패(자격 없는 MCP 세션 거부) |
+| A1–A4 | 통과 | `test_live.py`: 개방 흐름, Authorization 무시, Origin 403, 전 공간 쓰기, actor `{client, agent, ip}` |
+| A5 | 통과 | `test_studio.py`: `KG_LAN=10.0.0.0/8` 서버에서 `/`, `/mcp`, `/api/spaces` 모두 403 |
+| A6–A7 | 통과 | `web/test.mjs` PASS(로그인 입력란 없음, 배지, 기존 편집·충돌·링크·삭제·복원·검색·그래프) |
+| A8 | 통과 | `test_concurrency.py` 1/5/10/20/50 클라이언트, CAS 승자 1, actor ip |
+| 회귀 | 통과 | `dev.py verify` 종료 코드 0, 단위 10/10, unittest 46 OK, `storage.sandbox verify` PASS |
+| A9 | 통과 | LAN 개발 서버에서 개발 `kg.py`가 토큰 없이 기록(감사 actor `192.168.219.105 · ubuntu-dev · kg42-live`), 헤더 없는 raw MCP 호출 성공, Origin 포함 `/mcp`·잘못된 Origin `/api` 403. Chrome: 로그인 화면 없음, 배지 표시, 생성·수정·이력 actor `192.168.219.105 · browser · knowledge-studio`(`evidence/kg42-open.png`) |
+
+남은 관찰: 노드 하나뿐인 그래프에서 `맞춤`이 최대 배율(4)까지 확대한다(KG-41 표시 문제, 기능 영향 없음).
