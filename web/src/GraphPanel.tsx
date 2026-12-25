@@ -3,6 +3,7 @@ import cytoscape, { type Core } from "cytoscape";
 import type { Api, Row, Summary } from "./types";
 import GraphLegend from "./GraphLegend";
 import { GRAPH_STYLE } from "./graphStyle";
+import { placeAround, type Box, type Point } from "./graphLayout";
 import {
   FIRST_CLAIM_PAGE,
   FIRST_ENTITY_PAGE,
@@ -78,39 +79,44 @@ function resultElements(results: Summary[]): Element[] {
   return els;
 }
 
-/** Concentric placement of `fresh` around `parent`, keeping every other node where it is. */
-function placeAround(cy: Core, parentId: string, fresh: cytoscape.NodeCollection) {
-  const parent = cy.getElementById(parentId);
-  if (parent.empty() || fresh.empty()) return;
-  const { x, y } = parent.position();
-  const r = 120 + 30 * Math.sqrt(fresh.length);
-  parent
-    .union(fresh)
-    .layout({
-      name: "concentric",
-      concentric: (n: cytoscape.NodeSingular) =>
-        n.id() === parentId ? 3 : n.data("level") === 2 ? 2 : 1,
-      levelWidth: () => 1,
-      minNodeSpacing: 24,
-      boundingBox: { x1: x - r, y1: y - r, w: 2 * r, h: 2 * r },
-      animate: false,
-      fit: false,
-    })
-    .run();
-}
-
-/** Nodes that reappear after a refresh go next to a neighbour that kept its position. */
-function placeNearNeighbours(fresh: cytoscape.NodeCollection) {
+/**
+ * Puts newly drawn nodes next to `parentId` (an expansion) or, after a refresh, next to a
+ * neighbour that kept its place, without overlapping anything already on screen.
+ */
+function placeFresh(cy: Core, fresh: cytoscape.NodeCollection, parentId: string | null) {
+  const old = cy.nodes().difference(fresh);
+  const occupied: Box[] = old.map((n) => n.boundingBox());
+  const centroid: Point = { x: 0, y: 0 };
+  old.forEach((n) => {
+    centroid.x += n.position().x / old.length;
+    centroid.y += n.position().y / old.length;
+  });
+  const size = (n: cytoscape.NodeSingular) => {
+    const bb = n.boundingBox();
+    return { w: bb.w, h: bb.h };
+  };
+  const parent = parentId ? old.getElementById(parentId) : null;
+  if (parent?.nonempty()) {
+    const points = placeAround(parent.position(), centroid, fresh.map(size), occupied);
+    fresh.forEach((n, i) => {
+      n.position(points[i]);
+    });
+    return;
+  }
   const ids = new Set(fresh.map((n) => n.id()));
-  fresh.forEach((n, i) => {
+  fresh.forEach((n) => {
     const anchor = n
       .neighborhood()
       .nodes()
       .filter((m) => !ids.has(m.id()));
-    if (anchor.empty()) return;
-    const a = anchor[0].position();
-    const angle = i * 2.39996;
-    n.position({ x: a.x + 140 * Math.cos(angle), y: a.y + 140 * Math.sin(angle) });
+    const [p] = placeAround(
+      anchor.nonempty() ? anchor[0].position() : centroid,
+      centroid,
+      [size(n)],
+      occupied,
+    );
+    n.position(p);
+    occupied.push(n.boundingBox());
   });
 }
 
@@ -304,7 +310,7 @@ export default function GraphPanel({
         }
       }
     });
-    const fresh = cy.nodes().filter((n) => !before.has(n.id()));
+    const fresh: cytoscape.NodeCollection = cy.nodes().filter((n) => !before.has(n.id()));
     const parent = pending.current;
     pending.current = null;
     if (fresh.empty()) return;
@@ -327,10 +333,15 @@ export default function GraphPanel({
         fit: true,
         padding: 30,
       }).run();
-    } else if (parent) {
-      placeAround(cy, parent, fresh);
     } else {
-      placeNearNeighbours(fresh);
+      placeFresh(cy, fresh, parent);
+      const view = cy.extent();
+      let hidden = false;
+      fresh.forEach((n) => {
+        const p = n.position();
+        hidden ||= p.x < view.x1 || p.x > view.x2 || p.y < view.y1 || p.y > view.y2;
+      });
+      if (hidden) cy.fit(undefined, 30);
     }
   }, [model, focus, results]);
 
