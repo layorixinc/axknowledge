@@ -6,6 +6,7 @@ import threading
 from collections import defaultdict
 from contextvars import ContextVar
 from retrieval import asks_cause, words, expand, candidates, identifiers, query_words, rank
+from dedupe import group
 from errors import Conflict, Deleted, NotFound
 from relations import suggest
 from segments import parse as parse_segment, source_file
@@ -485,10 +486,8 @@ class Knowledge:
                 if cid not in direct and direct and not intent and len(terms) > 3:
                     score *= 0.45
                 hits.append((score + related.get(cid, 0), d))
-        found = [
-            d
-            for _, d in sorted(hits, key=lambda pair: (-pair[0], pair[1]["id"]))[:limit]
-        ]
+        # WO-05: the same text in another form becomes an alternate of the better-ranked result.
+        found = group([d for _, d in sorted(hits, key=lambda pair: (-pair[0], pair[1]["id"]))], limit)
         for d in found:
             seg = parse_segment(d["source"])
             if seg:

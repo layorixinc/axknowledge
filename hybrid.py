@@ -1,6 +1,7 @@
 import asyncio
 import time
 from collections import OrderedDict
+from dedupe import group
 from errors import Overloaded
 from provider import Provider, Unavailable, sanitize
 from import_studio import redact
@@ -162,11 +163,15 @@ class Engine:
                     ),
                 )
             )
-        rows = [
-            d
-            for d in map(docs.get, keys)
-            if not d["deleted"] and (not relation or relation == d["relation"])
-        ]
+        # WO-05: the judge and the caller see one representative per content.
+        rows = group(
+            [
+                d
+                for d in map(docs.get, keys)
+                if not d["deleted"] and (not relation or relation == d["relation"])
+            ],
+            n,
+        )
         evidence = "unjudged"
         if mode == "auto" and rows:
             self.metrics["judge_calls"] += 1

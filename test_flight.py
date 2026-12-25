@@ -22,6 +22,7 @@ def doc(space, query, i, relation="연구"):
         subject=query,
         target="t",
         fact="f",
+        source="s",
     )
 
 

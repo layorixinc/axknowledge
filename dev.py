@@ -100,6 +100,7 @@ def sandbox(home, command, lan=None):
                     "test_relations",
                     "test_relations_db",
                     "test_errors",
+                    "test_dedupe",
                     "test_flight",
                     "test_capacity",
                     "test_incremental",

@@ -12,6 +12,7 @@ import sys
 import time
 from pathlib import Path
 
+from dedupe import group
 from paging import page, size
 
 
@@ -29,6 +30,9 @@ def evaluate(store, questions, limit=5, budget=12000):
             top3=bool(ranks and ranks[0] <= 3), top5=bool(ranks), ms=round(ms, 1),
             bytes=size(page(found, 0, budget)) if found else 0,
             duplicates=len(sources) - len(set(sources)),
+            # WO-05: same-content groups among the shown results, and the alternates they carry.
+            distinct=len(group(found, limit)),
+            alternates=sum(len(d.get("alternates", [])) for d in found),
         ))
     return rows
 
@@ -39,6 +43,7 @@ def totals(rows):
         questions=len(rows), top5=sum(r["top5"] for r in rows), top3=sum(r["top3"] for r in rows),
         median_ms=round(statistics.median(ms), 1), p95_ms=ms[max(0, round(0.95 * len(ms)) - 1)],
         max_bytes=max(r["bytes"] for r in rows), duplicates=sum(r["duplicates"] for r in rows),
+        distinct=sum(r["distinct"] for r in rows), alternates=sum(r["alternates"] for r in rows),
         external_calls=0,
     )
 
