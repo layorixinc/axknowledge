@@ -30,7 +30,8 @@ def letters(value):
 
 
 def direct(doc, item):
-    if any(doc["id"].startswith(g) for g in item.get("gold", [])):
+    gold = [g["id"] if isinstance(g, dict) else g for g in item.get("gold", [])]
+    if any(doc["id"].startswith(g) for g in gold):
         return True
     needed = item.get("evidence")
     if not needed:
