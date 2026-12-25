@@ -24,6 +24,15 @@ def parse(source: str) -> dict | None:
     return None
 
 
+def source_file(source: str) -> str | None:
+    """Document file of an imported chunk or a legacy section (WO-07 groups sibling sections)."""
+    seg = parse(source)
+    if seg:
+        return re.sub(r":\d+$", "", seg["document"])
+    m = SECTION.match(source)
+    return m["path"] if m else None
+
+
 def collapse(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 

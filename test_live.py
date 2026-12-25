@@ -177,6 +177,17 @@ async def open_access(call):
                                    previous=None, next=parts[0]["id"]), head["segment"]
     found = await call("knowledge_search", query="이어 읽기 조각", spaces=["gamestudio"], mode="local")
     assert {r["segment"]["index"] for r in found if r["id"] in {p["id"] for p in parts}} == {1, 2}
+    # WO-07: read-only relation candidates; approval stays with knowledge_link.
+    n, q = [
+        await call("knowledge_write", space="gamestudio", subject=s, relation="DocumentedIn",
+                   target="docs/rel.md", fact=f, source=src)
+        for s, f, src in [("R: N - 기준", "기준 동작.", "docs/rel.md:1"),
+                          ("R: Q - 보정", "N의 재생 규칙을 유지한다.", "docs/rel.md:9")]
+    ]
+    found = await call("knowledge_suggest_links", space="gamestudio", id=q["id"])
+    assert [(c["relation"], c["target"]["id"]) for c in found["candidates"]] == [("BuildsOn", n["id"])], found
+    assert not (await call("knowledge_neighbors", space="gamestudio", id=q["id"]))["links"]
+    await call("knowledge_suggest_links", space="gamestudio", id=q["id"], limit=21, fail=True)
 
 
 async def main():

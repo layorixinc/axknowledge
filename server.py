@@ -210,6 +210,15 @@ async def knowledge_neighbors(space: str, id: str) -> dict[str, object]:
     return await asyncio.to_thread(store.neighbors, space, id)
 
 
+@server.tool()
+async def knowledge_suggest_links(space: str, id: str, limit: int = 10) -> dict[str, object]:
+    """Read-only relation candidates: sections of the same source document whose code this record's
+    text mentions, with both records' id/revision/source and the evidence sentences (basis:
+    measurement, judgment or text). Nothing is linked. Review the evidence, then approve one with
+    knowledge_link(space, id, relation, target_id) and cancel with knowledge_unlink."""
+    return await asyncio.to_thread(store.suggest_links, space, id, limit)
+
+
 studio = Studio(store, engine, {
     'write':knowledge_write, 'update':knowledge_update, 'read':knowledge_read,
     'delete':knowledge_delete, 'restore':knowledge_restore, 'history':knowledge_history,

@@ -6,7 +6,8 @@ import threading
 from collections import defaultdict
 from contextvars import ContextVar
 from retrieval import asks_cause, words, expand, candidates, identifiers, query_words, rank
-from segments import parse as parse_segment
+from relations import suggest
+from segments import parse as parse_segment, source_file
 import uuid
 from datetime import UTC, datetime
 from functools import wraps
@@ -145,6 +146,9 @@ class Knowledge:
                 "INSERT INTO segments VALUES(?,?,?,?)",
                 (cid, seg["document"], seg["version"], seg["index"]),
             )
+        file = source_file(d["source"])
+        if file:
+            idx.execute("INSERT INTO files VALUES(?,?)", (cid, file))
 
     def refresh(self, space, rows):
         idx = self.indexes.get(space)
@@ -154,6 +158,7 @@ class Knowledge:
             for cid, deleted, body in rows:
                 idx.execute("DELETE FROM docs WHERE id=?", (cid,))
                 idx.execute("DELETE FROM segments WHERE id=?", (cid,))
+                idx.execute("DELETE FROM files WHERE id=?", (cid,))
                 if not deleted:
                     self.insert(idx, cid, json.loads(body))
         except Exception:
@@ -336,6 +341,37 @@ class Knowledge:
             "shared_entities": [dict(entity=e, id=b, relation=r) for e, b, r in shared],
         }
 
+    def suggest_links(self, space, cid, limit=10):
+        """WO-07: read-only relation candidates from sections of the same source document."""
+        if not 1 <= limit <= 20:
+            raise ValueError("Use limit 1..20")
+        row = self.read(space, cid)
+        if row["deleted"]:
+            raise ValueError("Deleted record")
+        file = source_file(row["source"])
+        result = {k: row[k] for k in ("id", "revision", "source")} | dict(file=file, candidates=[])
+        if not file:
+            return result
+        with self.locks[space]:
+            ids = [r[0] for r in self.index(space).execute("SELECT id FROM files WHERE file=? AND id<>?", (file, cid))]
+        if not ids:
+            return result
+        g = self.graph(space)
+        siblings = [
+            unpack(space, r)
+            for r in g.ro_query(
+                CURRENT + "AND c.id IN $ids RETURN c.id,v.rev,v.deleted,v.at,v.body", {"ids": ids}
+            ).result_set
+        ]
+        linked = {
+            (rel, target)
+            for rel, target in g.ro_query(
+                "MATCH (:Claim {id:$id})-[l:LINK]->(b:Claim) RETURN l.relation,b.id", {"id": cid}
+            ).result_set
+        }
+        result["candidates"] = suggest(row, siblings, linked, limit)
+        return result
+
     def index(self, space):
         if space not in self.indexes:
             idx = sqlite3.connect(":memory:", check_same_thread=False)
@@ -346,6 +382,8 @@ class Knowledge:
                 "CREATE TABLE segments(id TEXT PRIMARY KEY, document TEXT, version TEXT, idx INTEGER)"
             )
             idx.execute("CREATE INDEX segment_order ON segments(document, version, idx)")
+            idx.execute("CREATE TABLE files(id TEXT PRIMARY KEY, file TEXT)")
+            idx.execute("CREATE INDEX file_members ON files(file)")
             for cid, raw in claim_rows(self.graph(space), CURRENT + "RETURN c.id,v.body"):
                 self.insert(idx, cid, json.loads(raw))
             self.indexes[space] = idx
