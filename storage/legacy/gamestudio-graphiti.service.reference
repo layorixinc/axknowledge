@@ -1,0 +1,12 @@
+[Unit]
+Description=Gamestudio Graphiti research and Storage MCP
+[Service]
+WorkingDirectory=%h/.local/share/gamestudio-graphiti
+ExecStart=%h/.local/share/gamestudio-graphiti/upstream/mcp_server/.venv/bin/python -B lan.py
+Environment=GRAPHITI_TELEMETRY_ENABLED=false
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=yes
+UMask=0077
+[Install]
+WantedBy=default.target

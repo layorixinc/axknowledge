@@ -1,0 +1,692 @@
+{
+  "genre:platformer": [
+    "액션 플랫포머",
+    "platformer"
+  ],
+  "genre:rpg": [
+    "역할수행 RPG",
+    "rpg"
+  ],
+  "style:pixel": [
+    "픽셀 아트 도트",
+    "pixel"
+  ],
+  "style:vector": [
+    "벡터 아트",
+    "vector"
+  ],
+  "mechanic:dash": [
+    "대시 돌진",
+    "dash"
+  ],
+  "mechanic:slash": [
+    "검격 베기",
+    "slash"
+  ],
+  "mechanic:walk": [
+    "걷기 보행",
+    "walk"
+  ],
+  "mechanic:run": [
+    "달리기 질주",
+    "run"
+  ],
+  "mechanic:idle": [
+    "대기",
+    "idle"
+  ],
+  "mechanic:hit": [
+    "피격",
+    "hit"
+  ],
+  "asset:sprite": [
+    "캐릭터 스프라이트",
+    "sprite"
+  ],
+  "asset:scarf": [
+    "목도리",
+    "scarf"
+  ],
+  "asset:scene": [
+    "게임 장면",
+    "scene"
+  ],
+  "asset:fx": [
+    "이펙트",
+    "fx"
+  ],
+  "asset:terrain": [
+    "지형 타일",
+    "terrain"
+  ],
+  "asset:hud": [
+    "게임 UI",
+    "hud"
+  ],
+  "asset:audio": [
+    "효과음",
+    "audio"
+  ],
+  "asset:rig": [
+    "캐릭터 리그",
+    "rig"
+  ],
+  "technique:pixelmap": [
+    "픽셀맵 직접 그리기",
+    "pixelmap"
+  ],
+  "technique:cel": [
+    "셀 애니메이션",
+    "cel"
+  ],
+  "technique:trail": [
+    "잔상 궤적",
+    "trail"
+  ],
+  "technique:impact": [
+    "타격 정지 Hitstop",
+    "impact"
+  ],
+  "technique:parallax": [
+    "패럴랙스",
+    "parallax"
+  ],
+  "technique:retarget": [
+    "모션 리타기팅",
+    "retarget"
+  ],
+  "technique:cycle": [
+    "보행 주기 추출",
+    "cycle"
+  ],
+  "technique:reference": [
+    "모션 레퍼런스",
+    "reference"
+  ],
+  "technique:slice": [
+    "나인슬라이스",
+    "slice"
+  ],
+  "technique:repeat": [
+    "반복 배치",
+    "repeat"
+  ],
+  "technique:onset": [
+    "사운드 시작점 정렬",
+    "onset"
+  ],
+  "metric:clusters": [
+    "고립 픽셀",
+    "clusters"
+  ],
+  "metric:outline": [
+    "실루엣 연결",
+    "outline"
+  ],
+  "metric:contrast": [
+    "명도 대비",
+    "contrast"
+  ],
+  "metric:contact": [
+    "발 접지",
+    "contact"
+  ],
+  "metric:seam": [
+    "반복 경계",
+    "seam"
+  ],
+  "metric:sync": [
+    "타격 동기화",
+    "sync"
+  ],
+  "metric:clipping": [
+    "잘림",
+    "clipping"
+  ],
+  "metric:timing": [
+    "프레임 간격",
+    "timing"
+  ],
+  "metric:pivot": [
+    "관절 위치",
+    "pivot"
+  ],
+  "tool:aseprite": [
+    "Aseprite",
+    "aseprite"
+  ],
+  "tool:pixelfx": [
+    "PixelFX",
+    "pixelfx"
+  ],
+  "tool:vectorcraft": [
+    "VectorCraft",
+    "vectorcraft"
+  ],
+  "tool:spine": [
+    "Spine",
+    "spine"
+  ],
+  "tool:h3": [
+    "MiniMax H3",
+    "h3"
+  ],
+  "tool:audio": [
+    "Audio production",
+    "audio"
+  ],
+  "tool:tile": [
+    "Tile production",
+    "tile"
+  ],
+  "operation:draw_pixel_map": [
+    "픽셀 그리기",
+    "draw pixel map"
+  ],
+  "operation:assess_sprite": [
+    "도트 실측",
+    "assess sprite"
+  ],
+  "operation:validate_loop": [
+    "루프 검사",
+    "validate loop"
+  ],
+  "operation:set_cel_position": [
+    "셀 위치 변경",
+    "set cel position"
+  ],
+  "operation:diff_sprites": [
+    "프레임 차이",
+    "diff sprites"
+  ],
+  "route:pixel-character": [
+    "픽셀 캐릭터",
+    "도트 캐릭터",
+    "픽셀아트",
+    "도트로",
+    "pixel art",
+    "pixel character",
+    "실루엣",
+    "인체 비율",
+    "pixel-character"
+  ],
+  "route:full-idle": [
+    "전신 대기",
+    "대기 모션",
+    "대기 애니메이션",
+    "호흡",
+    "숨쉬",
+    "숨을 쉬",
+    "무게중심",
+    "눈빛",
+    "idle breathing",
+    "full idle",
+    "full-idle"
+  ],
+  "route:scarf-idle": [
+    "목도리",
+    "스카프",
+    "scarf",
+    "scarf-idle"
+  ],
+  "route:run-loop": [
+    "달리기",
+    "달리는",
+    "달려",
+    "뛰기",
+    "질주",
+    "run",
+    "running",
+    "sprint",
+    "run-loop"
+  ],
+  "route:walk-loop": [
+    "걷기",
+    "걷는",
+    "걸음",
+    "보행",
+    "양발",
+    "한쪽 발",
+    "walk",
+    "walk-loop"
+  ],
+  "route:dash-trail": [
+    "대시",
+    "돌진",
+    "잔상",
+    "dash",
+    "afterimage",
+    "dash-trail"
+  ],
+  "route:sword-swing": [
+    "검격",
+    "베기",
+    "검 휘두르기",
+    "검을 휘두",
+    "검 궤적",
+    "slash",
+    "sword swing",
+    "sword-swing"
+  ],
+  "route:slash-impact": [
+    "검기",
+    "타격감",
+    "히트스톱",
+    "hitstop",
+    "적중 효과",
+    "피격 반응",
+    "slash-impact"
+  ],
+  "route:pixel-scenery": [
+    "픽셀 배경",
+    "도트 배경",
+    "픽셀 패럴랙스",
+    "도트 패럴랙스",
+    "pixel background",
+    "pixel parallax",
+    "pixel-scenery"
+  ],
+  "route:camera": [
+    "패럴랙스",
+    "시차 배경",
+    "원경",
+    "횡스크롤",
+    "parallax",
+    "camera"
+  ],
+  "route:rig-motion": [
+    "리깅",
+    "리타겟",
+    "리타기팅",
+    "스파인",
+    "spine",
+    "retarget",
+    "rig-motion"
+  ],
+  "route:motion-reference": [
+    "모션 참고",
+    "동작 참고",
+    "영상 레퍼런스",
+    "전신 회전",
+    "motion reference",
+    "motion-reference"
+  ],
+  "route:panel": [
+    "패널",
+    "나인슬라이스",
+    "9슬라이스",
+    "9-slice",
+    "panel",
+    "panel"
+  ],
+  "route:tiles": [
+    "타일",
+    "아이소메트릭",
+    "tile",
+    "isometric",
+    "tiles"
+  ],
+  "route:hit-sound": [
+    "효과음",
+    "타격음",
+    "피격음",
+    "사운드",
+    "sfx",
+    "sound",
+    "hit-sound"
+  ],
+  "paladin": [
+    "팔라딘",
+    "성기사",
+    "paladin",
+    "holy knight"
+  ],
+  "berserker": [
+    "광전사",
+    "버서커",
+    "베르세르크",
+    "berserker"
+  ],
+  "sniper": [
+    "저격수",
+    "스나이퍼",
+    "sniper"
+  ],
+  "frost": [
+    "프로스트",
+    "frost",
+    "서리"
+  ],
+  "gear": [
+    "장비",
+    "장구",
+    "gear",
+    "equipment"
+  ],
+  "separate": [
+    "분리",
+    "분해",
+    "파츠화",
+    "segmentation",
+    "decomposition"
+  ],
+  "reduce": [
+    "축소",
+    "감소",
+    "줄이",
+    "압축",
+    "최적화"
+  ],
+  "sword": [
+    "칼날",
+    "대검",
+    "검의",
+    "검을",
+    "칼을",
+    "도검",
+    "sword",
+    "blade"
+  ],
+  "axe": [
+    "도끼",
+    "axe"
+  ],
+  "shield": [
+    "방패",
+    "shield"
+  ],
+  "part": [
+    "파츠",
+    "부품",
+    "부위",
+    "부속",
+    "part",
+    "parts"
+  ],
+  "cloak": [
+    "망토",
+    "cape",
+    "cloak"
+  ],
+  "boot": [
+    "부츠",
+    "장화",
+    "boots"
+  ],
+  "helmet": [
+    "투구",
+    "헬멧",
+    "helmet"
+  ],
+  "body": [
+    "몸통",
+    "상체",
+    "torso",
+    "체간"
+  ],
+  "leg": [
+    "하체",
+    "다리",
+    "leg"
+  ],
+  "arm": [
+    "팔의",
+    "팔을",
+    "팔꿈치",
+    "arm"
+  ],
+  "joint": [
+    "관절",
+    "joint"
+  ],
+  "waist": [
+    "허리",
+    "골반",
+    "pelvis"
+  ],
+  "contact": [
+    "접지",
+    "발고정",
+    "발 고정",
+    "미끄러",
+    "foot sliding"
+  ],
+  "hide": [
+    "가림",
+    "가려",
+    "은폐",
+    "occlusion"
+  ],
+  "order": [
+    "순서",
+    "그리기 순서",
+    "렌더링 순서",
+    "앞뒤",
+    "draw order"
+  ],
+  "flow": [
+    "광류",
+    "optical flow",
+    "옵티컬플로우"
+  ],
+  "mesh": [
+    "메시",
+    "메쉬",
+    "mesh"
+  ],
+  "pose": [
+    "자세",
+    "포즈",
+    "pose"
+  ],
+  "motion": [
+    "동작",
+    "움직임",
+    "모션",
+    "motion"
+  ],
+  "skin": [
+    "스킨",
+    "skin"
+  ],
+  "rig": [
+    "리그",
+    "리깅",
+    "rig",
+    "rigging",
+    "뼈대",
+    "스켈레톤"
+  ],
+  "swap": [
+    "교체",
+    "대체",
+    "바꾸",
+    "변경"
+  ],
+  "clip": [
+    "잘림",
+    "잘리",
+    "clipping",
+    "경계에"
+  ],
+  "silhouette": [
+    "실루엣",
+    "윤곽",
+    "외곽선",
+    "outline",
+    "silhouette"
+  ],
+  "source": [
+    "원화",
+    "원본",
+    "원작"
+  ],
+  "hit": [
+    "명중",
+    "적중",
+    "타격",
+    "피격",
+    "hit"
+  ],
+  "attack": [
+    "공격",
+    "검격",
+    "베기",
+    "attack",
+    "slash"
+  ],
+  "split": [
+    "절단",
+    "갈라",
+    "쪼개",
+    "분할"
+  ],
+  "combo": [
+    "콤보",
+    "연격",
+    "연타",
+    "연속 공격"
+  ],
+  "sheathe": [
+    "납도",
+    "칼집",
+    "검을 거두"
+  ],
+  "jump": [
+    "공중",
+    "체공",
+    "점프",
+    "이륙",
+    "airborne"
+  ],
+  "land": [
+    "착지",
+    "착륙",
+    "landing"
+  ],
+  "path": [
+    "경로",
+    "절차",
+    "워크플로",
+    "방법",
+    "workflow"
+  ],
+  "file": [
+    "구현",
+    "파일",
+    "서버",
+    "코드",
+    "소스"
+  ],
+  "prefer": [
+    "선호",
+    "좋아한",
+    "마음에"
+  ],
+  "color": [
+    "색상",
+    "재채색",
+    "색깔",
+    "색을",
+    "컬러",
+    "color"
+  ],
+  "light": [
+    "밝기",
+    "명도",
+    "밝은",
+    "밝게"
+  ],
+  "pixel": [
+    "도트",
+    "픽셀",
+    "pixel"
+  ],
+  "frame": [
+    "프레임",
+    "frame"
+  ],
+  "bg": [
+    "배경",
+    "풍경",
+    "scenery",
+    "background"
+  ],
+  "repeat": [
+    "반복",
+    "루프",
+    "loop"
+  ],
+  "compare": [
+    "비교",
+    "대조",
+    "차이"
+  ],
+  "transfer": [
+    "이전",
+    "이식",
+    "전이",
+    "리타기팅"
+  ],
+  "shadow": [
+    "음영",
+    "그림자",
+    "명암"
+  ],
+  "sound": [
+    "효과음",
+    "오디오",
+    "audio",
+    "사운드"
+  ],
+  "speed": [
+    "속도",
+    "속력",
+    "speed"
+  ],
+  "interval": [
+    "간격",
+    "시차",
+    "타이밍",
+    "시점",
+    "timing"
+  ],
+  "move": [
+    "이동",
+    "이동량",
+    "움직이"
+  ],
+  "flip": [
+    "반전",
+    "좌우",
+    "뒤집",
+    "방향전환"
+  ],
+  "scale": [
+    "확대",
+    "축소",
+    "크기",
+    "사이즈"
+  ],
+  "render": [
+    "렌더링",
+    "렌더",
+    "render"
+  ],
+  "error": [
+    "오차",
+    "오류",
+    "어긋",
+    "차이"
+  ],
+  "fixed": [
+    "고정",
+    "유지",
+    "보존"
+  ],
+  "trace": [
+    "추적",
+    "tracking",
+    "트래킹"
+  ]
+}

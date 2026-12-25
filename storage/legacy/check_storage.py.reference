@@ -1,0 +1,85 @@
+"""Live smoke check: creates only UUID-scoped test objects and removes them."""
+import asyncio
+import base64
+import json
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+HOME = Path.home() / '.local/share/gamestudio-graphiti'
+URL = 'http://192.168.219.105:8741/'
+
+
+async def check():
+    root = f'projects/check-{uuid4().hex}/'
+    a, b, c, secret = [root + x for x in ('data/한글', 'data/b', 'artifact/c', 'secret/mock')]
+    async with httpx.AsyncClient(trust_env=False, timeout=30) as client:
+        for route, token, other in [('mcp', 'token', 'storage-token'), ('storage', 'storage-token', 'token')]:
+            url = URL + route
+            client.headers.pop('Authorization', None)
+            assert (await client.get(url)).status_code == 401
+            client.headers['Authorization'] = 'Bearer ' + (HOME / other).read_text().strip()
+            assert (await client.get(url)).status_code == 401
+            client.headers['Authorization'] = 'Bearer ' + (HOME / token).read_text().strip()
+            assert (await client.get(url, headers={'Origin':'http://example.org'})).status_code == 403
+            async with streamable_http_client(url, http_client=client) as (r,w), ClientSession(r,w) as session:
+                await session.initialize()
+                names = [item.name for item in (await session.list_tools()).tools]
+                if route == 'mcp':
+                    assert names == ['search_research']
+                    result = await session.call_tool('search_research', {'query':'대검 전사 질주', 'relation':'PreferredOver'})
+                    assert not result.is_error and '양철통' in result.content[0].text
+                    print('Research search and credential isolation OK')
+                    continue
+                assert len(names) == 8
+
+                async def call(name, fail=False, **args):
+                    result = await session.call_tool('storage_' + name, args)
+                    assert result.is_error == fail, (name, result.content[0].text[:120])
+                    if not fail:
+                        return json.loads(result.content[0].text)
+
+                try:
+                    obj = {'한글':[None, 0, False]}
+                    first = await call('put', path=a, kind='json', value=obj)
+                    assert (await call('get', path=a))['value'] == obj
+                    await call('put', True, path=a, value='clobber')
+                    await call('copy', source=a, destination=b)
+                    await call('move', True, source=b, destination=a)
+                    assert (await call('get', path=b))['value'] == obj
+                    await call('move', source=b, destination=c)
+                    assert not (await call('exists', path=b))['exists']
+                    assert (await call('get', path=c))['value'] == obj
+                    await call('put', path=a, overwrite=True, value='텍스트')
+                    info = await call('info', path=a)
+                    assert info['created_at'] == first['created_at'] and info['size'] == 9
+                    assert (await call('get', path=a))['value'] == '텍스트'
+                    blob = base64.b64encode(bytes(range(256))*4096).decode()
+                    await call('put', path=b, kind='binary', value=blob)
+                    assert (await call('get', path=b))['value'] == blob
+                    await call('put', True, path=b, kind='binary', value='***', overwrite=True)
+                    await call('put', True, path=b, value='x'*1048577, overwrite=True)
+                    await call('put', True, path=root+'../escape', value='blocked')
+                    value = uuid4().hex
+                    meta = await call('put', path=secret, value=value)
+                    assert value not in str(meta) and meta == await call('info', path=secret)
+                    await call('get', True, path=secret)
+                    assert (await call('get', path=secret, reveal_secret=True))['value'] == value
+                    await call('copy', True, source=secret, destination=b, overwrite=True)
+                    p = await call('list', prefix=root, limit=2)
+                    q = await call('list', prefix=root, after=p['next'])
+                    assert p['paths'] + q['paths'] == sorted([a,b,c,secret]) and q['next'] is None
+                    assert (await call('delete', path=c))['deleted']
+                    assert not (await call('delete', path=c))['deleted']
+                finally:
+                    for path in (a,b,c,secret):
+                        await call('delete', path=path)
+                    assert not (await call('list', prefix=root))['paths']
+                print('Storage: eight tools, boundaries, metadata, binary, secrets, paging and cleanup OK')
+
+
+if __name__ == '__main__':
+    asyncio.run(check())

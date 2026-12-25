@@ -1,0 +1,17 @@
+[Unit]
+Description=Personal Knowledge MCP (FalkorDB)
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/PROJECTS/knowledge-service
+ExecStart=%h/PROJECTS/knowledge-service/.venv/bin/python -B server.py
+Restart=on-failure
+RestartSec=5
+Environment=OPENBLAS_NUM_THREADS=2
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

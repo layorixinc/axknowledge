@@ -1,0 +1,74 @@
+import asyncio, json, os, re, sys
+from pathlib import Path
+import yaml
+from store import Store, GROUP, URL, uid
+from graphiti_core import Graphiti
+from graphiti_core.search.search_filters import SearchFilters
+
+os.environ.update(OPENAI_API_KEY='ollama', OPENAI_BASE_URL=URL, GRAPHITI_TELEMETRY_ENABLED='false')
+ROOT=Path('/home/lordkeios/PROJECTS/gamestudio')
+HOME=Path(__file__).parent
+
+
+def archive():
+    for path in sorted(ROOT.glob('studio/evidence/PX*.json')):
+        d=json.loads(path.read_text())
+        yield [d['id'],'DocumentedIn','Pixel Combat',d['id']+' '+json.dumps(d,ensure_ascii=False),str(path.relative_to(ROOT))]
+    for category,path,pattern in [
+        ('Pixel Combat','tools/pixel-combat-kit/README.md',r'^## (PX-\d+[^\n]*)'),
+        ('Spine','production/spine/rowan/kling45/motion-compiler/A-BF-Review/Spine-A-BF.md',r'^# (.+)'),
+        ('Hero','production/spine/Hero-Research-Index.md',r'^## (.+)')]:
+        text=(ROOT/path).read_text()
+        for m in re.finditer(pattern,text,re.M):
+            title=m[1].strip()
+            name=title[:5].replace('-','') if category=='Pixel Combat' else category+': '+title
+            body=re.split(r'^#{1,2} ',text[m.end():],maxsplit=1,flags=re.M)[0].strip()
+            for i in range(0,max(1,len(body)),900):
+                yield [name,'DocumentedIn',category,title+' '+body[i:i+900],path+':'+str(text.count('\n',0,m.start())+1)]
+    path='studio/ontology.yaml'
+    data=yaml.safe_load((ROOT/path).read_text())
+    def label(key):
+        kind,_,name=key.partition(':')
+        return data['concepts'].get(kind,{}).get(name,key)
+    for a,r,b in data['relations']:
+        yield [a,r,b,f'{label(a)} {r} {label(b)}',path]
+    for route,d in data['routes'].items():
+        yield ['route:'+route,'Guides','Studio',route+' '+json.dumps(d,ensure_ascii=False),path]
+
+
+async def ingest(s,rows):
+    existing,_,_=await s.driver.execute_query('MATCH ()-[r:RELATES_TO]->() RETURN r.uuid AS id')
+    seen={r['id'] for r in existing}
+    pending=[]
+    for row in rows:
+        if len(row)!=5 or not all(isinstance(v,str) and v.strip() for v in row): raise ValueError(row)
+        key=uid('edge',uid('episode',*row))
+        if key not in seen:
+            pending.append(row)
+            seen.add(key)
+    for i in range(0,len(pending),8):
+        await s.save(pending[i:i+8])
+    print('new facts:',len(pending))
+
+
+async def search(s,query,relation=None):
+    if not 1<=len(query.strip())<=400: raise ValueError('1–400 characters')
+    graph=Graphiti(s.driver,embedder=s.embedder)
+    hits=await graph.search(query,group_ids=[GROUP],limit=8,search_filters=SearchFilters(edge_types=[relation] if relation else None))
+    ids=[e.episodes[0] for e in hits.edges if e.episodes]
+    if not ids: return []
+    rows,_,_=await s.driver.execute_query('MATCH (e:Episodic) WHERE e.uuid IN $ids RETURN e.uuid AS id,e.source_description AS source',ids=ids)
+    sources={r['id']:r['source'] for r in rows}
+    return [dict(relation=e.name,fact=e.fact,source=sources[e.episodes[0]]) for e in hits.edges if e.episodes]
+
+
+async def main(cmd,*args):
+    s=Store()
+    try:
+        if cmd=='import': await ingest(s,archive())
+        elif cmd=='record': await ingest(s,[args])
+        elif cmd=='search': print(json.dumps(await search(s,*args),ensure_ascii=False,indent=2))
+        else: raise ValueError(cmd)
+    finally: await s.driver.close()
+
+if __name__=='__main__': asyncio.run(main(*sys.argv[1:]))

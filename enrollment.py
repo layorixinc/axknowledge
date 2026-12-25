@@ -1,0 +1,160 @@
+"""Trusted local routes, portable project identity, and durable pending registrations."""
+import asyncio
+import fcntl
+import json
+import os
+import re
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+
+from workflow import RULES, resolve
+
+PROFILES = {
+    'gamestudio': ['gamestudio', 'development', 'common'],
+    'development': ['development', 'common'],
+    'personal': ['common'],
+    'infrastructure': ['common'],
+    'isolated': [],
+}
+COMMANDS = ('init', 'attach', 'detach', 'projects', 'doctor', 'sync')
+
+
+def options(sub):
+    p = sub.add_parser('init', help='register current directory and provision its knowledge space')
+    p.add_argument('--profile', choices=PROFILES, default='development')
+    p.add_argument('--id', help='stable lowercase project slug (default: directory name)')
+    sub.add_parser('attach', help='connect existing .omp/knowledge.json without creating a space')
+    sub.add_parser('detach', help='remove local mapping only')
+    sub.add_parser('projects', help='list local routes and pending registrations')
+    sub.add_parser('doctor', help='check current mapping and server access')
+    p = sub.add_parser('sync', help='retry pending registrations')
+    p.add_argument('--current', action='store_true', help='only retry current project')
+
+
+def descriptor(slug, profile):
+    if not isinstance(slug, str) or not re.fullmatch('[a-z0-9][a-z0-9_-]{0,63}', slug):
+        raise ValueError('Use --id with a lowercase project slug (1..64 characters)')
+    if not isinstance(profile, str) or profile not in PROFILES:
+        raise ValueError('Unknown project profile')
+    primary = profile if profile in ('personal', 'infrastructure') else 'project:' + slug
+    return dict(version=1, projectId=slug, profile=profile, space=primary,
+                searchSpaces=[primary, *PROFILES[profile]], writeSpace=primary)
+
+
+def read_descriptor(root):
+    path = root / '.omp/knowledge.json'
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ValueError('Refusing symlinked project metadata')
+    d = json.loads(path.read_text())
+    if not isinstance(d, dict) or d != descriptor(d.get('projectId'), d.get('profile')):
+        raise ValueError('Project metadata does not match its profile')
+    return d
+
+
+def register(root, rules, spec, action):
+    primary = spec['space']
+    existing = rules.get(str(root))
+    if isinstance(existing, list) and existing != spec['searchSpaces']:
+        raise ValueError('Different local mapping; review before detaching')
+    pending = dict(action=action, spec=spec)
+    if isinstance(existing, dict) and existing != pending:
+        raise ValueError('Different pending registration; detach first')
+    if action == 'init' and primary.startswith('project:'):
+        for path, route in rules.items():
+            other = route[0] if isinstance(route, list) else route['spec']['space']
+            if path != str(root) and other == primary:
+                raise ValueError('Project ID already registered; use a unique --id or attach an existing project')
+    path = root / '.omp/knowledge.json'
+    if path.parent.is_symlink():
+        raise ValueError('Refusing symlinked .omp')
+    if action == 'init' and not path.exists():
+        path.parent.mkdir(exist_ok=True)
+        with path.open('x') as f:
+            json.dump(spec, f, indent=2)
+            f.write('\n')
+    elif read_descriptor(root) != spec:
+        raise ValueError('Existing project metadata differs; refusing to overwrite')
+    if existing is None:
+        rules[str(root)] = pending
+
+
+def detach(root, rules):
+    rules.pop(str(root), None)
+
+
+@contextmanager
+def registry():
+    RULES.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with RULES.with_suffix('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = json.loads(RULES.read_text()) if RULES.exists() else {}
+        yield data
+        with tempfile.NamedTemporaryFile('w', dir=RULES.parent, delete=False) as tmp:
+            json.dump(data, tmp, indent=2)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, RULES)
+
+
+def run(ns, url, kg):
+    root = Path.cwd().resolve()
+    cmd = ns.command
+    if cmd == 'detach':
+        with registry() as rules:
+            detach(root, rules)
+        return dict(status='detached', path=str(root))
+    if cmd in ('init', 'attach'):
+        spec = (descriptor(ns.id or root.name.lower(), ns.profile)
+                if cmd == 'init' else read_descriptor(root))
+        with registry() as rules:
+            register(root, rules, spec, cmd)
+    rules = json.loads(RULES.read_text()) if RULES.exists() else {}
+    if cmd == 'projects':
+        return rules
+    if cmd == 'doctor':
+        spaces = resolve(root, rules)
+        if not spaces:
+            raise ValueError('No active mapping. Check kg projects and kg sync')
+        owner = next(p for p in (root, *root.parents) if str(p) in rules)
+        if (owner / '.omp/knowledge.json').exists() and read_descriptor(owner)['searchSpaces'] != spaces:
+            raise ValueError('Local mapping differs from project metadata')
+        available = asyncio.run(kg.run_session(url, lambda c: kg.call(c, 'space_list', {})))['result']
+        if spaces[0] not in available:
+            raise ValueError('Primary space unavailable or access denied')
+        return dict(status='connected', primary=spaces[0], unavailable=[s for s in spaces if s not in available])
+    pending = {p: v for p, v in rules.items() if isinstance(v, dict)}
+    if cmd != 'sync' or ns.current:
+        pending = {p: v for p, v in pending.items() if Path(p) in (root, *root.parents)}
+        if cmd != 'sync':
+            pending = {p: v for p, v in pending.items() if p == str(root)}
+    if not pending:
+        return dict(status='registered', space=spec['space']) if cmd != 'sync' else dict(synced=[])
+
+    async def provision(client):
+        tools = await kg.list_all_tools(client)
+        available = set((await kg.call(client, 'space_list', {}, tools))['result'])
+        synced, failed = [], {}
+        for path, entry in pending.items():
+            try:
+                folder = Path(path)
+                if folder.resolve() != folder or read_descriptor(folder) != entry['spec']:
+                    raise ValueError('Project metadata changed')
+                space = entry['spec']['space']
+                if space not in available:
+                    if entry['action'] != 'init':
+                        raise ValueError('Space missing or inaccessible; attach never creates it')
+                    await kg.call(client, 'space_create', {'space': space}, tools)
+                    available.add(space)
+                with registry() as current:
+                    if current.get(path) != entry:
+                        raise ValueError('Local registration changed')
+                    current[path] = entry['spec']['searchSpaces']
+                synced.append(space)
+            except (OSError, ValueError, kg.CliError) as exc:
+                failed[path] = str(exc)
+        if failed:
+            raise kg.CliError('Registration pending; retry kg sync', kg.EXIT_TOOL, failed=failed, synced=synced)
+        return dict(status='registered', synced=synced)
+
+    return asyncio.run(kg.run_session(url, provision))

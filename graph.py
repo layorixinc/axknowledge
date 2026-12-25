@@ -1,0 +1,409 @@
+import json
+import os
+import re
+import sqlite3
+import threading
+from collections import defaultdict
+from contextvars import ContextVar
+from retrieval import words, expand, candidates, rank
+import uuid
+from datetime import UTC, datetime
+from functools import wraps
+
+from falkordb import FalkorDB
+
+FIELDS = dict(subject=512, relation=100, target=512, fact=12000, source=2000)
+SPACE = re.compile(r"[a-z][a-z0-9_-]{0,63}(?::[a-z0-9][a-z0-9_-]{0,63})?")
+PREFIX = "knowledge:v1:"
+actor = ContextVar("actor", default=None)
+CURRENT = "MATCH (c:Claim)-[:HAS]->(v:Version) WHERE v.rev=c.rev AND NOT v.deleted "
+
+
+def claim_rows(graph, query):
+    """Scan a stable graph in pages below FalkorDB's result cap."""
+    offset = 0
+    while True:
+        rows = graph.ro_query(
+            query + " ORDER BY c.id SKIP $offset LIMIT 1000", {"offset": offset}
+        ).result_set
+        yield from rows
+        if len(rows) < 1000:
+            return
+        offset += len(rows)
+
+
+def name(value):
+    if not SPACE.fullmatch(value):
+        raise ValueError("Invalid space name")
+    return PREFIX + value
+
+
+def clean(field, value):
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > FIELDS[field]
+        or "\x00" in value
+    ):
+        raise ValueError(f"{field}: expected 1..{FIELDS[field]} characters")
+    if field != "fact" and any(ord(ch) < 32 for ch in value):
+        raise ValueError(f"{field}: control character")
+    return value
+
+
+def prepare(space, values, key=None):
+    record = {k: clean(k, values[k]) for k in FIELDS}
+    body = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+    return dict(
+        id=str(uuid.uuid5(uuid.NAMESPACE_URL, name(space) + "/" + (key or body))),
+        body=body,
+        subject=record["subject"],
+        target=record["target"],
+        relation=record["relation"],
+    )
+
+
+def now():
+    return datetime.now(UTC).isoformat()
+
+
+def unpack(space, row):
+    cid, rev, deleted, at, body = row
+    return dict(
+        space=space,
+        id=cid,
+        revision=rev,
+        deleted=deleted,
+        timestamp=at,
+        **json.loads(body),
+    )
+
+
+def tokens(text):
+    for word in words(text):
+        yield word
+        if len(word) > 2 and "가" <= word[0] <= "힣":
+            yield from (word[i : i + 2] for i in range(len(word) - 1))
+
+
+def synchronized(fn):
+    @wraps(fn)
+    def run(self, space, *args, **kwargs):
+        with self.locks[space]:
+            return fn(self, space, *args, **kwargs)
+
+    return run
+
+
+# One writer process. Each mutation is one Cypher statement. SQLite is a
+# disposable, per-space search index, never an authority for graph contents.
+class Knowledge:
+    def __init__(self):
+        self.db = FalkorDB(
+            host="127.0.0.1",
+            port=int(os.getenv("KG_DB_PORT", "16379")),
+            socket_timeout=30,
+        )
+        self.locks = defaultdict(threading.RLock)
+        self.indexes = {}
+
+    def spaces(self):
+        return sorted(
+            k[len(PREFIX) :] for k in self.db.list_graphs() if k.startswith(PREFIX)
+        )
+
+    def graph(self, space):
+        key = name(space)
+        if space not in self.spaces():
+            raise ValueError("Unknown space")
+        return self.db.select_graph(key)
+
+    @synchronized
+    def create(self, space):
+        g = self.db.select_graph(name(space))
+        if space not in self.spaces():
+            g.query("CREATE INDEX FOR (c:Claim) ON (c.id)")
+            g.query("CREATE INDEX FOR (e:Entity) ON (e.name)")
+        return {"space": space}
+
+    @staticmethod
+    def entry(cid, d):
+        title = " ".join(d[k] for k in ("subject", "relation", "target"))
+        return (
+            cid,
+            d["relation"],
+            *(" ".join(tokens(t)) for t in (title, d["fact"], d["source"])),
+        )
+
+    def refresh(self, space, rows):
+        idx = self.indexes.get(space)
+        if idx is None:
+            return
+        try:
+            for cid, deleted, body in rows:
+                idx.execute("DELETE FROM docs WHERE id=?", (cid,))
+                if not deleted:
+                    idx.execute(
+                        "INSERT INTO docs VALUES(?,?,?,?,?)",
+                        self.entry(cid, json.loads(body)),
+                    )
+        except Exception:
+            self.indexes.pop(space).close()
+            raise
+
+    @synchronized
+    def batch(self, space, items):
+        g = self.graph(space)
+        # Reimport never overwrites a user revision or resurrects a tombstone.
+        rows = g.query(
+            """UNWIND $items AS d
+            MERGE (c:Claim {id:d.id}) ON CREATE SET c.rev=0
+            WITH c,d WHERE c.rev=0 SET c.rev=1
+            MERGE (a:Entity {name:d.subject}) MERGE (b:Entity {name:d.target})
+            CREATE (c)-[:HAS]->(v:Version {rev:1, deleted:false, at:$at, body:d.body, relation:d.relation, actor:$actor, operation:'write',cid:d.id})
+            CREATE (v)-[:SUBJECT]->(a) CREATE (v)-[:OBJECT]->(b)
+            RETURN c.id""",
+            {"items": items, "at": now(), "actor": json.dumps(actor.get())},
+        ).result_set
+
+        if space in self.indexes:
+            added = {row[0] for row in rows}
+            self.refresh(
+                space, ((i["id"], False, i["body"]) for i in items if i["id"] in added)
+            )
+        return rows
+
+    @synchronized
+    def write(self, space, values):
+        item = prepare(space, values)
+        self.batch(space, [item])
+        return self.read(space, item["id"])
+
+    def read(self, space, cid, version=None):
+        rows = (
+            self.graph(space)
+            .ro_query(
+                """MATCH (c:Claim {id:$id})-[:HAS]->(v:Version)
+            WHERE v.rev=CASE WHEN $version=0 THEN c.rev ELSE $version END
+            RETURN c.id,v.rev,v.deleted,v.at,v.body""",
+                {"id": cid, "version": version or 0},
+            )
+            .result_set
+        )
+        if not rows:
+            raise ValueError("Record or revision not found")
+        return unpack(space, rows[0])
+
+    def history(self, space, cid):
+        rows = (
+            self.graph(space)
+            .ro_query(
+                """MATCH (c:Claim {id:$id})-[:HAS]->(v:Version)
+            RETURN c.id,v.rev,v.deleted,v.at,v.body,v.actor,v.operation ORDER BY v.rev DESC""",
+                {"id": cid},
+            )
+            .result_set
+        )
+        if not rows:
+            raise ValueError("Record not found")
+        return [dict(unpack(space, row[:5]), actor=json.loads(row[5] or "null"),
+                     operation=row[6] or "legacy") for row in rows]
+
+    @synchronized
+    def audit(self, space, limit=50, offset=0):
+        if not 1 <= limit <= 50 or not 0 <= offset <= 1000000:
+            raise ValueError("Use limit 1..50 and offset 0..1000000")
+        g = self.graph(space)
+        rows = g.ro_query(
+            """MATCH (e) WHERE e.operation IS NOT NULL
+            RETURN e.cid,e.at,e.actor,e.operation,e.relation,e.rev,e.fromRev,e.target
+            ORDER BY e.at DESC,e.cid,e.rev DESC,e.target,e.relation
+            SKIP $offset LIMIT $limit""", dict(offset=offset, limit=limit)
+        ).result_set
+        events = []
+        for cid, at, who, op, rel, rev, prior, target in rows:
+            event = dict(id=cid, timestamp=at, actor=json.loads(who), operation=op, relation=rel)
+            if rev:
+                event["revision"] = rev
+            if prior:
+                event["from_revision"] = prior
+            if target:
+                event["target_id"] = target
+            events.append(event)
+        return events
+
+    @synchronized
+    def change(self, space, cid, revision, patch=None, *, delete=False, version=None):
+        if version is not None and not 1 <= version <= revision:
+            raise ValueError("Invalid version")
+        data = self.read(space, cid, version)
+        if data["deleted"]:
+            raise ValueError("Deleted revision; restore a live version")
+        if not (patch or delete or version):
+            raise ValueError("No changes provided")
+        item = prepare(space, {**data, **(patch or {})})
+        rows = (
+            self.graph(space)
+            .query(
+                """MATCH (c:Claim {id:$id}) WHERE c.rev=$expected
+            MERGE (a:Entity {name:$subject}) MERGE (b:Entity {name:$target})
+            SET c.rev=c.rev+1
+            CREATE (c)-[:HAS]->(v:Version {rev:c.rev, deleted:$deleted, at:$at, body:$body, relation:$relation, actor:$actor, operation:$operation, fromRev:$fromRev, cid:$id})
+            CREATE (v)-[:SUBJECT]->(a) CREATE (v)-[:OBJECT]->(b)
+            RETURN c.id,v.rev,v.deleted,v.at,v.body""",
+                dict(item, id=cid, expected=revision, deleted=delete, at=now(),
+                     actor=json.dumps(actor.get()), fromRev=version or 0,
+                     operation="delete" if delete else "restore" if version else "update"),
+            )
+            .result_set
+        )
+        if not rows:
+            raise ValueError("Revision conflict; read current record first")
+        self.refresh(space, [(cid, delete, item["body"])])
+        return unpack(space, rows[0])
+
+    @synchronized
+    def link(self, space, cid, relation, target_id, remove=False):
+        if cid == target_id:
+            raise ValueError("Self link")
+        args = dict(left=cid, right=target_id, rel=clean("relation", relation),
+                    actor=json.dumps(actor.get()), op="unlink" if remove else "link", at=now())
+        query = """MATCH (a:Claim {id:$left})-[:HAS]->(x:Version), (b:Claim {id:$right})-[:HAS]->(y:Version)
+            WHERE a.rev=x.rev AND b.rev=y.rev AND NOT x.deleted AND NOT y.deleted """
+        g = self.graph(space)
+        edge = "MATCH (a)-[l:LINK {relation:$rel}]->(b) "
+        # The space lock makes duplicate link requests idempotent, including the audit trail.
+        if remove or not g.ro_query(query + edge + "RETURN a.id", args).result_set:
+            query += edge + "DELETE l " if remove else "CREATE (a)-[:LINK {relation:$rel}]->(b) "
+            query += """CREATE (:Audit {cid:$left,target:$right,relation:$rel,actor:$actor,
+                        at:$at,operation:$op}) RETURN a.id"""
+            if not g.query(query, args).result_set:
+                raise ValueError("Active records or link not found")
+        return dict(
+            space=space,
+            id=cid,
+            relation=relation,
+            target_id=target_id,
+            linked=not remove,
+        )
+
+    @synchronized
+    def neighbors(self, space, cid):
+        if self.read(space, cid)["deleted"]:
+            raise ValueError("Deleted record")
+        g = self.graph(space)
+        links = g.ro_query(
+            """MATCH (a:Claim {id:$id})-[l:LINK]-(b:Claim)-[:HAS]->(y:Version)
+            WHERE b.rev=y.rev AND NOT y.deleted
+            RETURN startNode(l).id,l.relation,endNode(l).id ORDER BY l.relation,b.id""",
+            {"id": cid},
+        ).result_set
+        shared = g.ro_query(
+            """MATCH (a:Claim {id:$id})-[:HAS]->(x)-[:SUBJECT|OBJECT]->(e:Entity)<-[:SUBJECT|OBJECT]-(y)<-[:HAS]-(b:Claim)
+            WHERE x.rev=a.rev AND b.rev=y.rev AND NOT y.deleted AND a.id<>b.id
+            RETURN DISTINCT e.name,b.id,y.relation ORDER BY e.name,b.id LIMIT 100""",
+            {"id": cid},
+        ).result_set
+        return {
+            "links": [dict(id=a, relation=r, target_id=b) for a, r, b in links],
+            "shared_entities": [dict(entity=e, id=b, relation=r) for e, b, r in shared],
+        }
+
+    def index(self, space):
+        if space not in self.indexes:
+            idx = sqlite3.connect(":memory:", check_same_thread=False)
+            idx.execute(
+                "CREATE VIRTUAL TABLE docs USING fts5(id UNINDEXED,rel UNINDEXED,title,body,source)"
+            )
+            rows = claim_rows(self.graph(space), CURRENT + "RETURN c.id,v.body")
+            idx.executemany(
+                "INSERT INTO docs VALUES(?,?,?,?,?)",
+                (self.entry(cid, json.loads(raw)) for cid, raw in rows),
+            )
+            self.indexes[space] = idx
+        return self.indexes[space]
+
+    @staticmethod
+    def _related(g, seeds, relation, *, shared=True):
+        # Ignore high-degree archive folders and generic category hubs.
+        rows = g.ro_query(
+            """
+            MATCH (a:Claim)-[:HAS]->(x:Version)-[:SUBJECT|OBJECT]->(e:Entity)
+            WHERE $shared AND a.id IN $ids AND x.rev=a.rev AND NOT x.deleted AND indegree(e)<=24
+            MATCH (e)<-[:SUBJECT|OBJECT]-(y:Version)<-[:HAS]-(b:Claim)
+            WHERE b.id<>a.id AND y.rev=b.rev AND NOT y.deleted AND ($rel IS NULL OR y.relation=$rel)
+            RETURN DISTINCT a.id,b.id,0.12 AS weight
+            UNION ALL
+            MATCH (a:Claim)-[:LINK]-(b:Claim)-[:HAS]->(y:Version)
+            WHERE a.id IN $ids AND y.rev=b.rev AND NOT y.deleted AND ($rel IS NULL OR y.relation=$rel)
+            RETURN DISTINCT a.id,b.id,0.35 AS weight
+            """,
+            {"ids": seeds, "rel": relation, "shared": shared},
+        ).result_set
+        scores = {}
+        for src, dst, weight in rows:
+            scores[dst] = scores.get(dst, 0) + weight / (1 + seeds.index(src))
+        return dict(sorted(scores.items(), key=lambda pair: (-pair[1], pair[0]))[:24])
+
+    def search(self, spaces, query, limit=8, relation=None):
+        if len(query) > 400 or not 1 <= limit <= 50:
+            raise ValueError("Expected searchable text (1..400 chars) and limit 1..50")
+        terms = list(dict.fromkeys(tokens(query)))
+        if not terms:
+            raise ValueError("Expected searchable text (1..400 chars) and limit 1..50")
+        hits = []
+        for space in dict.fromkeys(spaces):
+            intent, groups = (
+                expand(query)
+                if space == "gamestudio" or space.startswith("project:")
+                else (None, {})
+            )
+            # Serialize SQLite access with refresh, not ranking or network I/O.
+            name(space)
+            with self.locks[space]:
+                priors, direct = candidates(self.index(space), terms, groups, intent, relation, limit)
+            if not priors:
+                continue
+            g = self.graph(space)
+
+            def fetch(ids):
+                rows = g.ro_query(
+                    CURRENT
+                    + "AND c.id IN $ids RETURN c.id,v.rev,v.deleted,v.at,v.body",
+                    {"ids": ids},
+                ).result_set
+                for row in rows:
+                    d = unpack(space, row)
+                    present = set(tokens(" ".join(d[k] for k in FIELDS)))
+                    yield (
+                        d["id"],
+                        (
+                            rank(
+                                d,
+                                present,
+                                terms,
+                                groups,
+                                intent,
+                                priors.get(d["id"], 0),
+                            ),
+                            d,
+                        ),
+                    )
+
+            pool = dict(fetch(list(priors)))
+            seeds = sorted(pool, key=lambda cid: (-pool[cid][0], cid))[:4]
+            # Shared entities add recall for sparse results but displace stronger
+            # matches on dense queries. Explicit links remain eligible in both.
+            related = self._related(g, seeds, relation, shared=len(pool) < max(limit, 8))
+            missing = [cid for cid in related if cid not in pool]
+            if missing:
+                pool.update(fetch(missing))
+            for cid, (score, d) in pool.items():
+                # Keep direct evidence ahead of incidental one-hop matches.
+                if cid not in direct and direct and not intent and len(terms) > 3:
+                    score *= 0.45
+                hits.append((score + related.get(cid, 0), d))
+        return [
+            d
+            for _, d in sorted(hits, key=lambda pair: (-pair[0], pair[1]["id"]))[:limit]
+        ]

@@ -1,0 +1,49 @@
+# Knowledge Studio
+
+FalkorDB 기반 프로젝트 지식 서비스, MCP/CLI와 React 그래프 관리 화면의 독립 개발본. 구조·운영 경계·다음 과제는 [HANDOFF.md](HANDOFF.md), 에이전트 작업 규칙은 [AGENTS.md](AGENTS.md).
+
+## Storage MCP
+
+[Storage 개발·API·운영·복구 안내](storage/README.md)와 `storage/legacy/` 공동 호스트 참조본을 포함한다. 루트 가상환경을 공유하되 데이터와 인증은 분리한다. 다음 명령은 **각각 독립**이다.
+
+```bash
+.venv/bin/python -m storage.sandbox verify
+.venv/bin/python -m storage.sandbox serve
+```
+
+로컬 MCP는 `http://127.0.0.1:18741/storage`이다. 아래 Knowledge 웹 서버와 테스트는 Storage를 자동 실행하지 않는다.
+
+## 이 PC에서 시작
+
+```bash
+cd ~/PROJECTS/knowledgestudio
+.venv/bin/python dev.py serve
+```
+
+`http://127.0.0.1:18743/`을 연다. 콘솔의 `temporary token file` 경로를 로컬에서 열어 값을 로그인 입력란에 붙인다. 같은 디렉터리의 `studio-reader`는 읽기 전용이다. 값을 대화나 화면 캡처에 남기지 않는다. `gamestudio`에서 `보행`을 검색하고 관계 노드, 편집 및 변경 기록을 확인한다. `project:demo`는 비어 있다. **Ctrl+C로 종료하면 개발 데이터·토큰·컨테이너가 사라진다.** 코드 변경 후에는 종료하고 다시 시작한다. 운영 주소와 다르며 다른 PC에 노출하지 않는다.
+
+## 새 환경 준비
+
+Linux, uv, Python 3.12.10, Node 24와 npm 11, Docker 실행 권한, Google Chrome 필요. Chrome 경로가 `/usr/bin/google-chrome`이 아니면 `CHROME` 환경변수에 실행 파일 절대 경로 지정. Docker는 `dev.py`에 고정된 FalkorDB 이미지가 없으면 내려받는다. 운영 DB나 Storage 서버는 필요 없다.
+
+```bash
+uv venv --python 3.12.10 .venv
+uv pip sync --python .venv/bin/python requirements.txt
+npm --prefix web ci --no-audit --no-fund
+.venv/bin/python dev.py verify
+```
+
+`verify`는 TypeScript 검사·Vite 빌드, 루프백 임시 DB/MCP에서 등록·조회·이력·공간 격리, 1/5/10/20/50 클라이언트 부하, 별도 임시 DB의 Playwright Chrome 편집·충돌·복원 및 Python 단위/복구 테스트를 수행한다. 성공 기준은 명령 종료 코드 0, 브라우저 PASS, unittest OK 및 예기치 않은 skip 없음. 증분 충돌 테스트의 의도된 `Revision conflict` 출력은 실패가 아니다. 외부 임베딩/판정과 운영 자동 배포는 테스트하지 않는다.
+
+빠른 확인:
+
+```bash
+.venv/bin/python -m unittest test_search test_capacity test_flight
+npm --prefix web run build
+```
+
+인수 시점 파일 일치 검사는 수정 전 루트에서 `sha256sum -c upstream.sha256`. 이후 변경 파일은 당연히 해시가 달라진다. `web/dist`, `web/node_modules`, `.venv`는 재생성 대상이다.
+
+다른 에이전트에 전달할 첫 요청 예시:
+
+> Knowledge Studio의 HANDOFF.md와 README.md를 보고 KG-38 상태에서 이어가자. 운영 서버는 그대로 두고 로컬 격리 환경에서 다음 요구사항을 구현·검증해 줘.

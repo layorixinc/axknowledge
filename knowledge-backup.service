@@ -1,0 +1,15 @@
+[Unit]
+Description=Knowledge service backup with isolated restore verification
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/PROJECTS/knowledge-service
+ExecStart=%h/PROJECTS/knowledge-service/.venv/bin/python -B backup.py run --keep 7
+Environment=OPENBLAS_NUM_THREADS=1
+TimeoutStartSec=45min
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes

@@ -1,0 +1,193 @@
+import asyncio
+import time
+from collections import OrderedDict
+from provider import Provider, Unavailable, sanitize
+from import_studio import redact
+from sync_vectors import Sync
+
+
+def fuse(a, b):
+    weights = {}
+    for ids in (a, b):
+        for i, key in enumerate(ids):
+            weights[key] = weights.get(key, 0) + 1 / (10 + i)
+    return sorted(weights, key=weights.get, reverse=True)
+
+
+class Busy(RuntimeError):
+    """Too many distinct searches are still running, including abandoned ones."""
+
+
+class Engine:
+    """Searches run on the event loop; store calls run in worker threads.
+
+    Identical searches at one index generation share a single flight task that
+    survives caller cancellation, so abandoned work still counts toward
+    max_flights until it finishes.
+    """
+
+    def __init__(self, store, home, spaces, provider=None):
+        self.store = store
+        self.provider = provider or Provider()
+        self.sync = Sync(store, home, spaces, self.provider)
+        self.cache = OrderedDict()
+        self.cache_epoch = self.sync.generation
+        self.flights = {}
+        self.max_flights = 64
+        self.slots = asyncio.Semaphore(4)
+        self.metrics = dict.fromkeys(
+            (
+                "searches",
+                "hits",
+                "coalesced",
+                "flights",
+                "outstanding",
+                "busy",
+                "failures",
+                "unavailable",
+                "queue_timeout",
+                "index_changed",
+                "query_embeds",
+                "judge_calls",
+            ),
+            0,
+        )
+
+    async def search(self, spaces, query, limit, relation, mode):
+        spaces = tuple(dict.fromkeys(spaces))
+        if not 1 <= limit <= 50 or not 1 <= len(query) <= 400:
+            raise ValueError("limit 1..50, query 1..400")
+        if mode not in ("auto", "local", "hybrid"):
+            raise ValueError("Use auto, local or hybrid")
+        self.metrics["searches"] += 1
+        epoch = self.sync.generation
+        if epoch != self.cache_epoch:
+            self.cache.clear()
+            self.cache_epoch = epoch
+        key = (spaces, query, limit, relation, mode)
+        cached = self.cache.get(key)
+        if cached and cached[0] > time.monotonic():
+            self.cache.move_to_end(key)
+            self.metrics["hits"] += 1
+            return dict(cached[1], cached=True)
+        flight = self.flights.get((epoch, key))
+        if flight:
+            self.metrics["coalesced"] += 1
+        else:
+            if len(self.flights) >= self.max_flights:
+                self.metrics["busy"] += 1
+                raise Busy("Too many concurrent searches; retry shortly")
+            flight = asyncio.create_task(self._run(epoch, key))
+            self.flights[epoch, key] = flight
+            self.metrics["flights"] += 1
+            self.metrics["outstanding"] = len(self.flights)
+            flight.add_done_callback(lambda t, k=(epoch, key): self._landed(k, t))
+        return dict(await asyncio.shield(flight))
+
+    def _landed(self, k, task):
+        if self.flights.get(k) is task:
+            del self.flights[k]
+        self.metrics["outstanding"] = len(self.flights)
+        if not task.cancelled() and task.exception() is not None:
+            self.metrics["failures"] += 1
+
+    async def _run(self, epoch, key):
+        spaces, query, limit, relation, mode = key
+        allowed = self.sync.spaces.issuperset(spaces)
+        online = (
+            allowed
+            and mode != "local"
+            and redact(query) == query
+            and sanitize(query) == " ".join(query.split())
+        )
+        n = max(8, limit) if online else limit
+        local = await asyncio.to_thread(self.store.search, spaces, query, n, relation)
+        result = dict(
+            result=local[:limit], mode="local", evidence="unjudged", cached=False
+        )
+        if online:
+            try:
+                async with asyncio.timeout(5):
+                    await self.slots.acquire()
+                try:
+                    result = await self._hybrid(
+                        local, spaces, query, n, limit, relation, mode
+                    )
+                finally:
+                    self.slots.release()
+            except TimeoutError:
+                self.metrics["queue_timeout"] += 1
+                result["reason"] = "provider_queue_timeout"
+            except Unavailable:
+                self.metrics["unavailable"] += 1
+                result["reason"] = "provider_unavailable"
+        elif mode != "local":
+            result["reason"] = "space_policy" if not allowed else "sensitive_query"
+        if epoch != self.sync.generation:
+            self.metrics["index_changed"] += 1
+            return dict(
+                result=await asyncio.to_thread(
+                    self.store.search, spaces, query, limit, relation
+                ),
+                mode="local",
+                reason="index_changed",
+                evidence="unjudged",
+                cached=False,
+            )
+        if result.get("reason") not in ("provider_unavailable", "provider_queue_timeout"):
+            self.cache[key] = (time.monotonic() + 300, result)
+            if len(self.cache) > 128:
+                self.cache.popitem(last=False)
+        return result
+
+    async def _hybrid(self, local, spaces, query, n, limit, relation, mode):
+        prompt = (
+            "Instruct: Given a Korean game development question, retrieve the experiment or workflow that answers it.\nQuery: "
+            if spaces == ("gamestudio",)
+            else "Instruct: Retrieve evidence answering the question.\nQuery: "
+        )
+        self.metrics["query_embeds"] += 1
+        vector = (await self.provider.embed([prompt + query]))[0]
+        dense = []
+        for space in spaces:
+            for score, cid in self.sync.index.top(space, vector, relation, n):
+                dense.append((score, (space, cid)))
+        ordered = [k for _, k in sorted(dense, reverse=True)[:n]]
+        docs = {(d["space"], d["id"]): d for d in local}
+        keys = fuse(list(docs), ordered)[:n]
+        missing = [k for k in keys if k not in docs]
+        if missing:
+            docs.update(
+                zip(
+                    missing,
+                    await asyncio.to_thread(
+                        lambda: [self.store.read(*k) for k in missing]
+                    ),
+                )
+            )
+        rows = [
+            d
+            for d in map(docs.get, keys)
+            if not d["deleted"] and (not relation or relation == d["relation"])
+        ]
+        evidence = "unjudged"
+        if mode == "auto" and rows:
+            self.metrics["judge_calls"] += 1
+            pick = await self.provider.judge(query, rows[:8])
+            if pick is None:
+                rows = []
+                evidence = "insufficient"
+            else:
+                rows.insert(0, rows.pop(pick))
+                evidence = "selected_first"
+        return dict(result=rows[:limit], mode=mode, evidence=evidence, cached=False)
+
+    async def close(self):
+        """Call after the sync worker stopped: cancels searches, then releases clients."""
+        flights = list(self.flights.values())
+        for task in flights:
+            task.cancel()
+        await asyncio.gather(*flights, return_exceptions=True)
+        self.cache.clear()
+        await self.provider.close()
+        self.sync.index.db.close()

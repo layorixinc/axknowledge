@@ -1,0 +1,40 @@
+from datetime import datetime, UTC
+from uuid import uuid5, NAMESPACE_URL
+from graphiti_core.driver.falkordb_driver import FalkorDriver
+from graphiti_core.embedder.openai import OpenAIEmbedder, OpenAIEmbedderConfig
+from graphiti_core.nodes import EntityNode, EpisodicNode, EpisodeType
+from graphiti_core.edges import EntityEdge, EpisodicEdge
+from graphiti_core.utils.bulk_utils import add_nodes_and_edges_bulk
+
+GROUP='gamestudio'
+URL='http://127.0.0.1:11434/v1'
+
+def uid(*parts):
+    import json
+    return str(uuid5(NAMESPACE_URL,json.dumps([GROUP,*parts])))
+
+class Store:
+    def __init__(self):
+        self.driver=FalkorDriver(host='127.0.0.1',port=16379,database=GROUP)
+        self.embedder=OpenAIEmbedder(OpenAIEmbedderConfig(api_key='ollama',base_url=URL,embedding_model='qwen3-embedding:0.6b',embedding_dim=1024))
+
+    async def save(self, records):
+        # The agent supplies explicit facts. No model decides who made a judgment.
+        nodes={}; edges=[]; mentions=[]; episodes=[]
+        now=datetime.now(UTC)
+        for subject,relation,target,fact,source in records:
+            eid=uid('episode',subject,relation,target,fact,source)
+            edge_id=uid('edge',eid)
+            episodes.append(EpisodicNode(uuid=eid,group_id=GROUP,name=subject+' '+relation,source=EpisodeType.text,content=fact,source_description=source,valid_at=now,entity_edges=[edge_id]))
+            for name in {subject,target}:
+                key=uid('entity',name)
+                if key not in nodes:
+                    nodes[key]=EntityNode(uuid=key,group_id=GROUP,name=name,labels=['Entity'])
+                mentions.append(EpisodicEdge(uuid=uid('mention',eid,key),group_id=GROUP,created_at=now,source_node_uuid=eid,target_node_uuid=key))
+            edges.append(EntityEdge(uuid=edge_id,group_id=GROUP,created_at=now,source_node_uuid=uid('entity',subject),target_node_uuid=uid('entity',target),name=relation,fact=fact,episodes=[eid]))
+        items=list(nodes.values())
+        vectors=await self.embedder.create_batch([n.name for n in items]+[e.fact for e in edges])
+        for n,v in zip(items,vectors[:len(items)],strict=True): n.name_embedding=v
+        for e,v in zip(edges,vectors[len(items):],strict=True): e.fact_embedding=v
+        await add_nodes_and_edges_bulk(self.driver,episodes,mentions,items,edges,self.embedder)
+        return [e.uuid for e in edges]
