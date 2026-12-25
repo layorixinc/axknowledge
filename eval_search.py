@@ -32,10 +32,16 @@ def letters(value):
     return re.sub(r"[\W_]+", "", value.lower())
 
 
-def direct(doc, item):
-    gold = [g["id"] if isinstance(g, dict) else g for g in item.get("gold", [])]
-    if any(doc["id"].startswith(g) for g in gold):
-        return True
+def gold_hit(doc, item):
+    """String golds match by id prefix (judged before revisions were recorded); object golds
+    need the same id and, when given, the same revision. Question-level `evidence` strings
+    still count a result whose text contains all of them."""
+    for g in item.get("gold", []):
+        if isinstance(g, str):
+            if doc["id"].startswith(g):
+                return True
+        elif doc["id"] == g["id"] and g.get("revision") in (None, doc["revision"]):
+            return True
     needed = item.get("evidence")
     if not needed:
         return False
@@ -43,9 +49,54 @@ def direct(doc, item):
     return all(letters(e) in body for e in needed)
 
 
+def recheck(store, item):
+    """A judged record changed or vanished since judging: its current revision has no gold
+    entry, or it is gone or deleted. Such questions are not scored automatically."""
+    judged = {}
+    for g in item.get("gold", []):
+        if isinstance(g, dict) and "revision" in g:
+            judged.setdefault(g["id"], set()).add(g["revision"])
+    for cid, revisions in judged.items():
+        row = None
+        for space in item["spaces"]:
+            try:
+                row = store.read(space, cid)
+                break
+            except (ValueError, LookupError):
+                continue
+        if row is None or row.get("deleted") or row["revision"] not in revisions:
+            return True
+    return False
+
+
+def delivered_evidence(shown, item):
+    """The first response page carries a gold record together with that gold's evidence
+    sentence (a clipped body that lost it does not count)."""
+    for g in item.get("gold", []):
+        if not isinstance(g, dict) or not g.get("evidence"):
+            continue
+        want = letters(g["evidence"])
+        for d in shown:
+            if gold_hit(d, {"gold": [g]}) and want in letters(d["fact"]):
+                return True
+    return False
+
+
 def coverage(doc):
     asked = len(doc["matched"]) + len(doc["unmatched"])
     return len(doc["matched"]) / asked if asked else 0.0
+
+
+def auc_per_question(rows):
+    """Scores compare only within one search: AUC per answerable question, then the mean.
+    Questions with only relevant or only other results are skipped and counted."""
+    values = [auc(list(zip(r["scores"], r["relevant"]))) for r in rows if r["answerable"]]
+    done = [v for v in values if v is not None]
+    return dict(
+        mean=round(sum(done) / len(done), 3) if done else None,
+        n=len(done),
+        skipped=len(values) - len(done),
+    )
 
 
 def auc(pairs):
@@ -63,21 +114,25 @@ def evaluate(store, questions, limit=5, depth=10, budget=16000):
     separation from a separate `depth` search, because the candidate pool grows with the limit."""
     rows = []
     for item in questions:
+        stale = recheck(store, item)
         start = time.perf_counter()
         found = store.search(item["spaces"], item["q"], limit)
         ms = (time.perf_counter() - start) * 1000
         deep = store.search(item["spaces"], item["q"], depth)
-        ranks = [i for i, d in enumerate(found, 1) if direct(d, item)]
+        ranks = [i for i, d in enumerate(found, 1) if gold_hit(d, item)]
         first = ranks[0] if ranks else None
-        relevant = [direct(d, item) for d in deep]
+        relevant = [gold_hit(d, item) for d in deep]
         shown = page(found, 0, budget - 256)["result"] if found else []
         sources = [d["source"] for d in found]
         rows.append(dict(
-            q=item["q"], answerable=item.get("answerable", True), top=[d["id"][:8] for d in found],
+            q=item["q"], answerable=item.get("answerable", True) and not stale, recheck=stale,
+            top=[d["id"][:8] for d in found],
             first=first, top1=first == 1, top3=bool(first and first <= 3), top5=bool(first),
             topdeep=any(relevant), rr=round(1 / first, 3) if first else 0.0,
             # A consumer can only judge what the first MCP page shows.
-            delivered=any(direct(d, item) for d in shown), shown=len(shown),
+            delivered=any(gold_hit(d, item) for d in shown),
+            delivered_evidence=delivered_evidence(shown, item), shown=len(shown),
+            has_evidence=any(isinstance(g, dict) and g.get("evidence") for g in item.get("gold", [])),
             scores=[d["score"] for d in deep], coverages=[round(coverage(d), 3) for d in deep],
             relevant=relevant, ms=round(ms, 1), bytes=size(page(found, 0, budget)) if found else 0,
             duplicates=len(sources) - len(set(sources)),
@@ -91,17 +146,23 @@ def evaluate(store, questions, limit=5, depth=10, budget=16000):
 def totals(rows):
     ms = sorted(r["ms"] for r in rows)
     scored = [r for r in rows if r["answerable"]]
-    none = [r for r in rows if not r["answerable"]]
-    labelled = [(v, ok) for r in scored for v, ok in zip(r["scores"], r["relevant"])]
-    covered = [(v, ok) for r in scored for v, ok in zip(r["coverages"], r["relevant"])]
+    none = [r for r in rows if not r["answerable"] and not r["recheck"]]
     return dict(
-        questions=len(rows), answerable=len(scored),
+        questions=len(rows), answerable=len(scored), recheck=sum(r["recheck"] for r in rows),
         top1=sum(r["top1"] for r in scored), top3=sum(r["top3"] for r in scored),
         top5=sum(r["top5"] for r in scored), top10=sum(r["topdeep"] for r in scored),
         mrr=round(sum(r["rr"] for r in scored) / len(scored), 3) if scored else None,
         delivered=sum(r["delivered"] for r in scored),
-        # Separation of relevant vs other results in the deep search, by score and by word coverage.
-        auc_score=auc(labelled), auc_coverage=auc(covered),
+        # Only questions whose golds carry an evidence sentence can show it.
+        delivered_evidence=dict(
+            delivered=sum(r["delivered_evidence"] for r in scored),
+            of=sum(r["has_evidence"] for r in scored),
+        ),
+        # Separation of relevant vs other results within each deep search, by score and by word
+        # coverage, averaged over questions (scores do not compare across searches).
+        auc_score=auc_per_question(scored),
+        auc_coverage=auc_per_question([dict(r, scores=r["coverages"]) for r in scored]),
+        conditions=dict(limit=5, depth=10),
         # "Nothing relevant" signal: best result of unanswerable vs answerable questions.
         top_score_answerable=sorted(r["scores"][0] for r in scored if r["scores"]),
         top_score_unanswerable=[r["scores"][0] if r["scores"] else None for r in none],
