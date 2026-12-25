@@ -83,6 +83,16 @@ class Group(unittest.TestCase):
         again = group([chunk("zip2", OTHER, path="docs/b.zip!other.md"), *out], 3)
         self.assertEqual([a["id"] for a in again[0]["alternates"]], ["other", "zip"])
 
+    def test_two_sections_of_one_chunk_stay_apart(self):
+        # Containment is not transitive: BB ⊂ chunk ⊃ BC must not merge BB and BC.
+        bb = legacy("bb", SECTION, line=10)
+        bc = legacy("bc", OTHER, line=20)
+        whole = chunk("chk", "# BB\n\n" + SECTION + "\n\n# BC\n\n" + OTHER)
+        out = group([bb, whole, bc], 5)
+        self.assertEqual([d["id"] for d in out], ["bb", "bc"])
+        self.assertEqual([a["id"] for a in out[0]["alternates"]], ["chk"])
+        self.assertNotIn("alternates", out[1])
+
     def test_pages_cover_every_group_once(self):
         docs = [chunk(f"d{i}", f"{i}번 실험 결과 본문. " * 14, path=f"docs/{i}.md") for i in range(12)]
         docs += [chunk(f"z{i}", f"{i}번 실험 결과 본문. " * 14, path=f"docs/{i}.zip!x.md") for i in range(12)]

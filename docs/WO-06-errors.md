@@ -1,6 +1,6 @@
 # WO-06 에이전트가 조치할 수 있는 MCP 오류
 
-상태: 기획 확정 · 설계 확정 · 구현 완료 · 라이브 검증 완료(개발) · 운영 반영 승인 대기
+상태: 기획 확정 · 설계 확정 · 구현 완료 · 라이브 검증 완료 · 운영 반영 완료 (2026-12-25)
 
 ## 1. 기획
 
@@ -60,3 +60,7 @@ MCP와 CLI 양쪽에서 코드와 다음 행동을 식별할 수 있다. 충돌�
 구현 중 발견: `kg.py`의 `fail(message, code, **extra)`가 추가 항목 `code`와 이름이 겹쳐 오류 출력 대신 `TypeError`로 끝났다(기존 MCP 프로토콜 오류 경로도 같은 문제). 매개변수를 `exit_code`로 바꿨다.
 
 남은 점: 운영 OMP 세션에서의 표시는 운영 반영 후 확인한다. 웹 API 상태 코드(409/400)는 바꾸지 않았다.
+
+## 4. 운영 반영 (2026-12-25)
+
+WO-05와 함께 반영했다(백업·롤백 사본은 [WO-05](WO-05-dedupe.md) 5절). 운영 확인: 원시 MCP `knowledge_read` 없는 ID → `isError:true`, `NOT_FOUND` 본문. 전역 `kg knowledge_update` 없는 ID → 종료 1, stderr `code: NOT_FOUND`, `retryable: false`. `kg doctor` 정상.

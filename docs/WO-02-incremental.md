@@ -1,6 +1,6 @@
 # WO-02 백업·복구 검증 후 증분 수집 재개
 
-상태: 기획 확정 · 설계 확정 · 격리 시험 통과 · 운영 변경 예상표 작성 · **타이머 재개는 승인 대기**
+상태: 완료 · 운영 증분 수집·백업 타이머 재개 (2026-12-25 23:39, 사용자 승인)
 
 ## 1. 실행 경로 대조 (2026-12-25, 운영 읽기)
 
@@ -56,3 +56,10 @@
 2. `systemctl --user start knowledge-backup.service` 성공·격리 복구 확인(오늘 21:35 성공분으로 대체 가능).
 3. `systemctl --user start knowledge-incremental.service` 1회 수동 실행 → 결과가 예상표와 같은지, 재실행 시 변경 0인지 확인.
 4. `systemctl --user enable --now knowledge-incremental.timer knowledge-backup.timer` 후 `systemctl --user list-timers`로 다음 실행 시각 확인.
+
+## 6. 재개 결과 (사용자 승인 2026-12-25)
+
+- 임시 폴더 `production/kg35-ycefYC/`는 사용자 결정으로 남겼다.
+- 백업 `knowledge-20261225T143424433786Z` 성공·격리 복구 검증(공간 26, Claim 17,914, 버전 17,971, 벡터 17,522).
+- 수동 1회차: 계획·적용 추가 2·수정 10·삭제 1, 충돌·오류 0 (예상표와 일치). 2회차: 변경 0.
+- `systemctl --user enable --now knowledge-incremental.timer knowledge-backup.timer`. 활성화 직후 누락분 보충 실행(23:39) 변경 0. 다음 예약: 증분 2026-12-26 00:00, 백업 04:41.

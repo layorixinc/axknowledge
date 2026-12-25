@@ -47,15 +47,22 @@ def alternate(doc):
     return {k: doc[k] for k in ("id", "revision", "relation", "source")}
 
 
+def joins(doc, own, members):
+    """Same content as the group's representative, or an exact copy of any member. Containment is
+    not transitive: two sections inside one chunk are different evidence."""
+    rep, rep_text = members[0]
+    return _same(doc, own, rep, rep_text) or any(
+        own == tx and _same(doc, own, x, tx) for x, tx in members[1:]
+    )
+
+
 def group(docs, limit):
     """Up to `limit` representatives in input order, each listing same-content results as
     `alternates`. Later results only add alternates once the representatives are full."""
     reps, members = [], []
     for doc in docs:
         own = text(doc)
-        found = next(
-            (i for i, m in enumerate(members) if any(_same(doc, own, x, tx) for x, tx in m)), None
-        )
+        found = next((i for i, m in enumerate(members) if joins(doc, own, m)), None)
         if found is None:
             if len(reps) < limit:
                 reps.append({k: v for k, v in doc.items() if k != "alternates"})
