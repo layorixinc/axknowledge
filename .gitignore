@@ -17,3 +17,12 @@ studio-reader
 studio-writer
 node_modules/
 web/dist/
+# Production-derived evaluation data and screenshots stay local (public repository).
+eval/**/*.json
+evidence/
+refs.json
+retrieval.json
+jev.json
+km.json
+research.json
+search-comparison.json
