@@ -28,7 +28,7 @@ async def exercise(fn, **extra):
         ):
             await session.initialize()
 
-            async def call(tool, fail=False, meta=False, **args):
+            async def call(tool, fail=False, meta=False, raw=False, **args):
                 res = await session.call_tool(tool, args)
                 assert res.is_error == fail, (tool, res.content)
                 if fail:
@@ -37,6 +37,8 @@ async def exercise(fn, **extra):
                     assert text.startswith(f"Error executing tool {tool}: {{"), text
                     return json.loads(text[text.index("{"):])
                 d = res.structured_content
+                if raw:
+                    return d
                 d = d.get("result", d)
                 if tool == "knowledge_search" and not meta:
                     # WO-09: ranking metadata is checked separately; compare the records themselves.
@@ -252,6 +254,10 @@ async def open_access(call):
     for space in ["personal", "project:alpha", "gamestudio"]:
         assert (await call("knowledge_write", space=space, **row))["revision"] == 1
     assert await call("knowledge_search", query="PX45", spaces=["personal", "gamestudio"])
+    # WO-15 H2: the default mode is hybrid; spaces outside the external allowlist answer locally
+    # and say why.
+    found = await call("knowledge_search", raw=True, query="PX45", spaces=["gamestudio"])
+    assert (found["mode"], found.get("reason")) == ("local", "space_policy"), found
     assert (await call("knowledge_metrics"))["peak"] >= 1
     await call("knowledge_audit", space="gamestudio", limit=501, fail=True)
     # WO-03: chunk records expose their neighbours in knowledge_read and their position in search.

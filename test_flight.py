@@ -58,6 +58,7 @@ class FakeProvider:
         self.judges = 0
         self.unavailable = False
         self.closed = False
+        self.pick = 0
 
     async def embed(self, texts):
         self.embeds += 1
@@ -68,7 +69,7 @@ class FakeProvider:
 
     async def judge(self, query, docs):
         self.judges += 1
-        return 0
+        return self.pick
 
     async def close(self):
         self.closed = True
@@ -210,6 +211,18 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(r["cached"])
         self.assertEqual(self.provider.embeds, 2)
         self.assertEqual(self.engine.metrics["unavailable"], 1)
+
+    async def test_insufficient_judgement_keeps_results(self):
+        # WO-15 H1: "no direct evidence" is a signal, not an empty answer.
+        hybrid = await self.engine.search(["a"], "q", 3, None, "hybrid")
+        self.provider.pick = None
+        r = await self.engine.search(["a"], "q", 3, None, "auto")
+        self.assertEqual(r["evidence"], "insufficient")
+        self.assertEqual([d["id"] for d in r["result"]], [d["id"] for d in hybrid["result"]])
+        self.provider.pick = 2
+        r = await self.engine.search(["a"], "z", 3, None, "auto")
+        self.assertEqual(r["evidence"], "selected_first")
+        self.assertEqual(r["result"][0]["id"], self.store.search(["a"], "z", 8)[2]["id"])
 
     async def test_close_cancels_flights_and_closes_provider(self):
         self.store.gate.clear()

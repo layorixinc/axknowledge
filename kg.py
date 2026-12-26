@@ -174,7 +174,7 @@ def _build_read(p):
 
 def _build_search(p):
     p.add_argument("query", type=nonempty(), help="search query")
-    p.add_argument("--mode", choices=("auto","hybrid","local"), default="auto", help="auto uses Jev; local never sends queries externally")
+    p.add_argument("--mode", choices=("auto","hybrid","local"), default="hybrid", help="hybrid adds vector search in allowlisted spaces; auto also asks Jev to pick the direct evidence; local never sends queries externally")
     p.add_argument("--offset", type=nonneg_int, default=0)
     p.add_argument("--budget", type=positive_int, default=12000, help="UTF-8 page budget, 4096..32000 bytes")
     p.add_argument("--spaces", nargs="+", required=True, metavar="SPACE", help="spaces to search (space or comma separated)")
@@ -241,7 +241,7 @@ def build_parser() -> argparse.ArgumentParser:
     audit.add_argument("--limit", type=positive_int, default=50)
     audit.add_argument("--offset", type=nonneg_int, default=0)
     sub.add_parser("scope", help="show registered primary and related spaces without connecting")
-    p = sub.add_parser("recall", help="search accessible mapped spaces locally")
+    p = sub.add_parser("recall", help="search accessible mapped spaces (hybrid: local ranking plus vector search where allowed)")
     p.add_argument("query", type=nonempty())
     p.add_argument("--offset", type=nonneg_int, default=0)
     p.add_argument("--budget", type=positive_int, default=4096)
@@ -560,7 +560,7 @@ def main(argv: list[str] | None = None) -> int:
                 selected = [s for s in spaces if s in available]
                 if not selected:
                     raise CliError("No accessible mapped spaces", EXIT_TOOL)
-                args = dict(query=ns.query, mode="local", spaces=selected, offset=ns.offset, budget=ns.budget)
+                args = dict(query=ns.query, mode="hybrid", spaces=selected, offset=ns.offset, budget=ns.budget)
                 return dict(await call(client, "knowledge_search", args, tools), searched=selected)
 
             emit(asyncio.run(run_session(url, scoped)))

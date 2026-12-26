@@ -184,7 +184,8 @@ class Engine:
             self.metrics["judge_calls"] += 1
             pick = await self.provider.judge(query, rows[:8])
             if pick is None:
-                rows = []
+                # WO-15: the judge found no direct evidence among these rows. That is a signal for
+                # the caller, not proof of absence; dropping the rows lost answerable questions.
                 evidence = "insufficient"
             else:
                 rows.insert(0, rows.pop(pick))
