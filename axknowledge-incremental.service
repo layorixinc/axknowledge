@@ -1,0 +1,17 @@
+[Unit]
+Description=Incremental GameStudio knowledge sync
+After=network-online.target axknowledge.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/PROJECTS/axknowledge-service
+Environment=KG_TOKEN_FILE=%h/.local/share/axknowledge/studio-writer
+ExecStart=%h/PROJECTS/axknowledge-service/.venv/bin/python -B incremental.py %h/PROJECTS/gamestudio --apply
+TimeoutStartSec=1h
+Nice=10
+IOSchedulingClass=idle
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=KG_AGENT=studio-incremental
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes

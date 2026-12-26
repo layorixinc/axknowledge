@@ -14,7 +14,7 @@ def digest(paths):
 
 
 def file_digest(path):
-    """Content-only digest of one file: a CLI launched through a symlink named `kg` still matches."""
+    """Content-only digest of one file: a CLI launched through a symlink named `axk` still matches."""
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:12]
 
 

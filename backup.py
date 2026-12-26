@@ -30,10 +30,10 @@ FORMAT = 1
 PAGE = 5000
 BATCH = 256
 FILES = ("graphs.json.gz", "vectors.sqlite")
-HOME = Path(os.getenv("KG_HOME", Path.home() / ".local/share/knowledge-service"))
+HOME = Path(os.getenv("KG_HOME", Path.home() / ".local/share/axknowledge"))
 PORT = int(os.getenv("KG_DB_PORT", "16379"))
 VECTORS = (HOME / f"db-{PORT}" if "KG_DB_PORT" in os.environ else HOME) / "vectors.sqlite"
-BACKUPS = Path(os.getenv("KG_BACKUP_DIR", Path.home() / ".local/share/knowledge-backups"))
+BACKUPS = Path(os.getenv("KG_BACKUP_DIR", Path.home() / ".local/share/axknowledge-backups"))
 CONTAINER = os.getenv("KG_DB_CONTAINER", "gamestudio-gt-db")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 SNAPSHOT = re.compile(r"knowledge-\d{8}T\d{12}Z")
@@ -370,9 +370,9 @@ def docker(*args):
 def ephemeral(image=None, timeout=90):
     """Throwaway FalkorDB from the production image; nothing is mounted."""
     image = image or os.getenv("KG_BACKUP_IMAGE") or docker("inspect", "-f", "{{.Image}}", CONTAINER)
-    name = "kg-restore-check-" + secrets.token_hex(4)
+    name = "axk-restore-check-" + secrets.token_hex(4)
     docker(
-        "run", "-d", "--rm", "--name", name, "--label", "knowledge-backup=verify",
+        "run", "-d", "--rm", "--name", name, "--label", "axknowledge-backup=verify",
         "-p", "127.0.0.1::6379", "--memory", "4g", "--pids-limit", "512", image,
     )
     try:
@@ -439,7 +439,7 @@ def verify_restore(path, image=None):
     with ephemeral(image) as (db, port):
         restore(db, data)
         exercise(port, data)
-    with tempfile.TemporaryDirectory(prefix="kg-restore-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="axk-restore-") as tmp:
         copy_sqlite(path / FILES[1], Path(tmp) / FILES[1])
         if sqlite_check(Path(tmp) / FILES[1]) != manifest["vectors"]:
             raise IntegrityError("Restored vector index differs")

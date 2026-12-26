@@ -118,7 +118,7 @@ class Index:
 if __name__ == "__main__":
     from graph import Knowledge
 
-    root = Path.home() / ".local/share/knowledge-service"
+    root = Path.home() / ".local/share/axknowledge"
     index = Index(root)
     missing = index.reconcile(Knowledge(), "gamestudio", root / "s03-05")
     print(

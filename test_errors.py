@@ -33,8 +33,8 @@ class Describe(unittest.TestCase):
         self.assertIsNone(describe(RuntimeError("boom")))
 
     def test_conflict_guidance_forbids_guessing(self):
-        self.assertIn("knowledge_read", describe(Conflict("x"))["next"])
-        self.assertIn("knowledge_restore", describe(Deleted("x"))["next"])
+        self.assertIn("read", describe(Conflict("x"))["next"])
+        self.assertIn("restore", describe(Deleted("x"))["next"])
 
 
 if __name__ == "__main__":

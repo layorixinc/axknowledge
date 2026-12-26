@@ -1,13 +1,13 @@
 # Storage MCP 인계서
 
-Knowledge Studio의 지식과 별도로 작은 파일·텍스트·JSON·인증값을 경로로 저장하는 서비스다. 별도 암호화 없이 저장하며 `secret`은 조회 사고를 줄이는 구분일 뿐 암호화나 ACL이 아니다. **운영 인스턴스나 실제 데이터를 옮긴 것이 아니라 개발·유지보수 자료를 이관했다.**
+axknowledge의 지식과 별도로 작은 파일·텍스트·JSON·인증값을 경로로 저장하는 서비스다. 별도 암호화 없이 저장하며 `secret`은 조회 사고를 줄이는 구분일 뿐 암호화나 ACL이 아니다. **운영 인스턴스나 실제 데이터를 옮긴 것이 아니라 개발·유지보수 자료를 이관했다.**
 
 ## 개발 시작
 
-루트 `~/PROJECTS/knowledgestudio`에서 수행한다. 루트 `.venv`가 있으면 설치를 건너뛴다. Python 3.12.10, uv, Docker가 필요하다. Storage만 개발하면 npm이나 Chrome이 필요 없다.
+루트 `~/PROJECTS/axknowledge`에서 수행한다. 루트 `.venv`가 있으면 설치를 건너뛴다. Python 3.12.10, uv, Docker가 필요하다. Storage만 개발하면 npm이나 Chrome이 필요 없다.
 
 ```bash
-cd ~/PROJECTS/knowledgestudio
+cd ~/PROJECTS/axknowledge
 uv venv --python 3.12.10 .venv
 uv pip sync --python .venv/bin/python requirements.txt
 .venv/bin/python -m storage.sandbox verify

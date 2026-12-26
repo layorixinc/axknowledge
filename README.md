@@ -1,4 +1,4 @@
-# Knowledge Studio
+# axknowledge
 
 FalkorDB 기반 프로젝트 지식 서비스, MCP/CLI와 React 그래프 관리 화면의 독립 개발본. 구조·운영 경계·다음 과제는 [HANDOFF.md](HANDOFF.md), 에이전트 작업 규칙은 [AGENTS.md](AGENTS.md).
 
@@ -27,7 +27,7 @@ HTTP 평문이고 Knowledge는 인증이 없다(KG-42, LAN 안의 모든 기기�
 ## 이 PC에서 시작
 
 ```bash
-cd ~/PROJECTS/knowledgestudio
+cd ~/PROJECTS/axknowledge
 .venv/bin/python dev.py serve
 ```
 
@@ -58,4 +58,4 @@ npm --prefix web run build
 
 다른 에이전트에 전달할 첫 요청 예시:
 
-> Knowledge Studio의 HANDOFF.md와 README.md를 보고 KG-41 상태에서 이어가자. 운영 서버는 그대로 두고 로컬 격리 환경에서 다음 요구사항을 구현·검증해 줘.
+> axknowledge의 HANDOFF.md와 README.md를 보고 KG-41 상태에서 이어가자. 운영 서버는 그대로 두고 로컬 격리 환경에서 다음 요구사항을 구현·검증해 줘.

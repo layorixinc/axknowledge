@@ -29,7 +29,7 @@ def sandbox(home, command, lan=None):
     # The original test_live.py resolves Path.home(), unlike test_concurrency.py.
     os.environ.update(
         HOME=str(home),
-        KG_HOME=str(home / ".local/share/knowledge-service"),
+        KG_HOME=str(home / ".local/share/axknowledge"),
         KG_HOST=bind,
         KG_LAN=str(lan.network) if lan else "127.0.0.0/8",
         KG_BACKUP_IMAGE=IMAGE,

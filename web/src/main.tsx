@@ -46,7 +46,7 @@ function Brand() {
           <circle key={x} cx={x} cy={y} r="5" fill="currentColor" />
         ))}
       </svg>
-      Knowledge Studio
+      axknowledge
     </strong>
   );
 }

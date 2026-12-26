@@ -6,7 +6,7 @@ writing. hybrid/auto call OpenRouter (paid) for questions in external spaces; ev
 `usage.cost` is recorded.
 
     KG_DB_PORT=16379 .venv/bin/python eval_modes.py --db-port 16379 \
-        --vectors ~/.local/share/knowledge-service/vectors.sqlite > /tmp/modes.json
+        --vectors ~/.local/share/axknowledge/vectors.sqlite > /tmp/modes.json
 """
 
 import argparse

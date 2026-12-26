@@ -1,4 +1,4 @@
-"""Run `python -m storage.sandbox serve|verify` from the Knowledge Studio root."""
+"""Run `python -m storage.sandbox serve|verify` from the axknowledge root."""
 
 import argparse
 import asyncio

@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 import incremental as inc
-import kg
+import axk
 from graph import FIELDS, prepare
 
 
@@ -43,10 +43,10 @@ class FakeServer:
 
     def change(self, cid, revision, patch=None, delete=False, version=None):
         if len(self.claims[cid]) != revision:
-            raise kg.CliError("Revision conflict; read current record first", kg.EXIT_TOOL)
+            raise axk.CliError("Revision conflict; read current record first", axk.EXIT_TOOL)
         base = self.row(cid, version)
         if base["deleted"]:
-            raise kg.CliError("Deleted revision; restore a live version", kg.EXIT_TOOL)
+            raise axk.CliError("Deleted revision; restore a live version", axk.EXIT_TOOL)
         self.claims[cid].append(dict({k: base[k] for k in FIELDS}, **(patch or {}), deleted=delete))
         return self.row(cid)
 
@@ -248,11 +248,11 @@ class IncrementalTests(unittest.TestCase):
         async def flaky(record):
             calls.append(record)
             if len(calls) == 2:
-                raise kg.CliError("cannot reach server", kg.EXIT_CONNECT)
+                raise axk.CliError("cannot reach server", axk.EXIT_CONNECT)
             return await real(record)
 
         self.server.write = flaky
-        with self.assertRaises(kg.CliError):
+        with self.assertRaises(axk.CliError):
             self.run_sync()
         self.assertIn(inc.logical_key(rec("n1.md", "1")), self.entries())
         self.server.write = real
@@ -264,7 +264,7 @@ class IncrementalTests(unittest.TestCase):
         self.initialize([rec("a.md", "A"), rec("b.md", "B")])
 
         async def refuse(cid, revision, patch):
-            raise kg.CliError("Revision conflict; read current record first", kg.EXIT_TOOL)
+            raise axk.CliError("Revision conflict; read current record first", axk.EXIT_TOOL)
 
         self.server.update = refuse
         self.records = [rec("a.md", "A2"), rec("b.md", "B2"), rec("n.md", "N")]

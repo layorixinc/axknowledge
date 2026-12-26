@@ -48,7 +48,7 @@ def promote(rows, primary, relevant):
 
 def prioritize(rows, spaces, dense=()):
     """WO-18: label each result's role and lead with a relevant project decision. The first space
-    is the current project (kg scope order); relevance is a dense top-3 hit or half the asked words."""
+    is the current project (axk scope order); relevance is a dense top-3 hit or half the asked words."""
     primary = spaces[0]
     for d in rows:
         d["space_role"] = "primary" if d["space"] == primary else "shared"

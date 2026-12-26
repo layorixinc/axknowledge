@@ -2,7 +2,7 @@
 
 Runs one fresh `omp -p` session in the project (global settings, extensions, rules, skills and MCP
 as configured; no injected trial skill, no record ids in the prompt) and prints a summary of its
-knowledge activity: kg CLI commands and knowledge MCP calls. The raw event stream stays in /tmp;
+knowledge activity: axk CLI commands and knowledge MCP calls. The raw event stream stays in /tmp;
 only the summary is meant for the evidence file (no conversation text).
 
     .venv/bin/python eval/wo13c/run.py --project ~/PROJECTS/gamestudio/projects/sandbox \
@@ -16,7 +16,7 @@ import subprocess
 import time
 from pathlib import Path
 
-KG = re.compile(r"(?:^|[\s;&|(])(?:~/\.local/bin/)?kg\s+(\w[\w-]*)")
+KG = re.compile(r"(?:^|[\s;&|(])(?:~/\.local/bin/)?axk\s+(\w[\w-]*)")
 
 
 def summarize(events):
@@ -40,7 +40,7 @@ def summarize(events):
                 command = args.get("command", "")
                 for sub in KG.findall(command):
                     calls.append(dict(kind="cli", tool=sub, command=command[:300]))
-            elif name == "read" and "skill://knowledge" in str(args.get("path", "")):
+            elif name == "read" and "skill://axknowledge" in str(args.get("path", "")):
                 calls.append(dict(kind="skill", tool="read", args=args))
     return dict(cost=round(cost, 4), tokens=tokens, knowledge_calls=calls, final_chars=len(final))
 

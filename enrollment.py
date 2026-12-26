@@ -106,15 +106,15 @@ def versions(info, cli, skill):
     skill_current = file_digest(skill) == info['skill'] if skill.exists() and info.get('skill') else None
     advice = []
     if not cli_current:
-        advice.append('This kg CLI differs from the server copy: update kg.py on this PC.')
+        advice.append('This axk CLI differs from the server copy: update axk.py on this PC.')
     if skill_current is False:
         advice.append('The installed knowledge skill differs from the server copy: update the skill.')
     advice.append(f"MCP sessions should list {info['tools']['count']} tools (schema {info['tools']['schema']}); "
-                  'reconnect the knowledge MCP server if yours differ.')
+                  'reconnect the axknowledge MCP server if yours differ.')
     return dict(server=info, cli_current=cli_current, skill_current=skill_current, advice=advice)
 
 
-def run(ns, url, kg):
+def run(ns, url, axk):
     root = Path.cwd().resolve()
     cmd = ns.command
     if cmd == 'detach':
@@ -132,21 +132,21 @@ def run(ns, url, kg):
     if cmd == 'doctor':
         spaces = resolve(root, rules)
         if not spaces:
-            raise ValueError('No active mapping. Check kg projects and kg sync')
+            raise ValueError('No active mapping. Check axk projects and axk sync')
         owner = next(p for p in (root, *root.parents) if str(p) in rules)
         if (owner / '.omp/knowledge.json').exists() and read_descriptor(owner)['searchSpaces'] != spaces:
             raise ValueError('Local mapping differs from project metadata')
         async def check(client):
-            tools = await kg.list_all_tools(client)
-            available = (await kg.call(client, 'space_list', {}, tools))['result']
+            tools = await axk.list_all_tools(client)
+            available = (await axk.call(client, 'space_list', {}, tools))['result']
             names = {t.name for t in tools}
-            info = await kg.call(client, 'server_info', {}, tools) if 'server_info' in names else None
+            info = await axk.call(client, 'server_info', {}, tools) if 'server_info' in names else None
             return available, info
-        available, info = asyncio.run(kg.run_session(url, check))
+        available, info = asyncio.run(axk.run_session(url, check))
         if spaces[0] not in available:
             raise ValueError('Primary space unavailable or access denied')
         return dict(status='connected', primary=spaces[0], unavailable=[s for s in spaces if s not in available],
-                    **versions(info, Path(kg.__file__), Path.home() / '.omp/agent/skills/knowledge/SKILL.md'))
+                    **versions(info, Path(axk.__file__), Path.home() / '.omp/agent/skills/axknowledge/SKILL.md'))
     pending = {p: v for p, v in rules.items() if isinstance(v, dict)}
     if cmd != 'sync' or ns.current:
         pending = {p: v for p, v in pending.items() if Path(p) in (root, *root.parents)}
@@ -156,8 +156,8 @@ def run(ns, url, kg):
         return dict(status='registered', space=spec['space']) if cmd != 'sync' else dict(synced=[])
 
     async def provision(client):
-        tools = await kg.list_all_tools(client)
-        available = set((await kg.call(client, 'space_list', {}, tools))['result'])
+        tools = await axk.list_all_tools(client)
+        available = set((await axk.call(client, 'space_list', {}, tools))['result'])
         synced, failed = [], {}
         for path, entry in pending.items():
             try:
@@ -168,17 +168,17 @@ def run(ns, url, kg):
                 if space not in available:
                     if entry['action'] != 'init':
                         raise ValueError('Space missing or inaccessible; attach never creates it')
-                    await kg.call(client, 'space_create', {'space': space}, tools)
+                    await axk.call(client, 'space_create', {'space': space}, tools)
                     available.add(space)
                 with registry() as current:
                     if current.get(path) != entry:
                         raise ValueError('Local registration changed')
                     current[path] = entry['spec']['searchSpaces']
                 synced.append(space)
-            except (OSError, ValueError, kg.CliError) as exc:
+            except (OSError, ValueError, axk.CliError) as exc:
                 failed[path] = str(exc)
         if failed:
-            raise kg.CliError('Registration pending; retry kg sync', kg.EXIT_TOOL, failed=failed, synced=synced)
+            raise axk.CliError('Registration pending; retry axk sync', axk.EXIT_TOOL, failed=failed, synced=synced)
         return dict(status='registered', synced=synced)
 
-    return asyncio.run(kg.run_session(url, provision))
+    return asyncio.run(axk.run_session(url, provision))

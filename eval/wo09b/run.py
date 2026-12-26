@@ -61,10 +61,10 @@ def skill_name(path):
 def read_before_reword(calls):
     """True when a record was read between the first and the second search (None: one search)."""
     tools = [c["tool"] for c in calls if c.get("error") != "limit"]
-    searches = [i for i, t in enumerate(tools) if t == "knowledge_search"]
+    searches = [i for i, t in enumerate(tools) if t == "search"]
     if len(searches) < 2:
         return None
-    return "knowledge_read" in tools[searches[0] + 1 : searches[1]]
+    return "read" in tools[searches[0] + 1 : searches[1]]
 
 
 def session(item, args):
@@ -118,7 +118,7 @@ def score(item, run):
     gold_cited = [c for c in cited if gold_hit(dict(id=c["id"], revision=c["revision"]), {"gold": item.get("gold", [])})]
     counts = {}
     for c in run["calls"]:
-        kind = c["tool"].replace("knowledge_", "")
+        kind = c["tool"]
         counts[kind] = counts.get(kind, 0) + (0 if c.get("error") == "limit" else 1)
     returned = {tuple(x) for c in run["calls"] for x in c.get("ids", [])}
     return dict(
@@ -133,7 +133,7 @@ def score(item, run):
         bytes=sum(c.get("bytes", 0) for c in run["calls"]),
         first_search_hit=any(
             gold_hit(dict(id=i, revision=r), {"gold": item.get("gold", [])})
-            for c in run["calls"][:1] if c["tool"] == "knowledge_search" for i, r in c.get("ids", [])[:5]
+            for c in run["calls"][:1] if c["tool"] == "search" for i, r in c.get("ids", [])[:5]
         ),
     )
 

@@ -40,7 +40,7 @@ async def exercise(fn, **extra):
                 if raw:
                     return d
                 d = d.get("result", d)
-                if tool == "knowledge_search" and not meta:
+                if tool == "search" and not meta:
                     # WO-09: ranking metadata is checked separately; compare the records themselves.
                     d = [{k: v for k, v in r.items() if k not in SEARCH_META} for r in d]
                 return d
@@ -59,97 +59,97 @@ async def lifecycle(call):
         fact='발 미끄러짐 교정 "테스트"\n\\path\t한글',
         source="demo:1",
     )
-    a = await call("knowledge_write", space="gamestudio", **base)
+    a = await call("write", space="gamestudio", **base)
     assert a["fact"] == base["fact"] and a["revision"] == 1
-    assert a == await call("knowledge_write", space="gamestudio", **base)
+    assert a == await call("write", space="gamestudio", **base)
     b = await call(
-        "knowledge_write",
+        "write",
         space="gamestudio",
         **dict(
             base, subject="PX47", relation="Reuses", target="PX45", fact="다리 유지"
         ),
     )
-    private = await call("knowledge_write", space="personal", **base)
+    private = await call("write", space="personal", **base)
     assert private["id"] != a["id"]
     key = dict(space="gamestudio", id=a["id"])
-    assert a == await call("knowledge_read", **key)
+    assert a == await call("read", **key)
     merged = await call(
-        "knowledge_search", query="미끄러짐", spaces=["gamestudio", "personal"]
+        "search", query="미끄러짐", spaces=["gamestudio", "personal"]
     )
     assert {d["id"] for d in merged} == {a["id"], b["id"], private["id"]}
     assert not await call(
-        "knowledge_search", query="미끄러짐", spaces=["project:alpha"]
+        "search", query="미끄러짐", spaces=["project:alpha"]
     )
     # WO-09: every result says how strongly and on which asked words it matched.
-    ranked = await call("knowledge_search", query="미끄러짐 빙하", spaces=["gamestudio"], meta=True)
+    ranked = await call("search", query="미끄러짐 빙하", spaces=["gamestudio"], meta=True)
     assert all(isinstance(r["score"], float) for r in ranked), ranked
     assert (ranked[0]["id"], ranked[0]["matched"], ranked[0]["unmatched"]) == (a["id"], ["미끄러짐"], ["빙하"]), ranked
     # A neighbour through a shared entity shows it matched none of the asked words.
     assert all(sorted(r["matched"] + r["unmatched"]) == ["미끄러짐", "빙하"] for r in ranked), ranked
     assert [a] == await call(
-        "knowledge_search",
+        "search",
         query="PX-45",
         spaces=["gamestudio"],
         relation="PreferredOver",
     )
     link = dict(**key, target_id=b["id"], relation="Related")
-    await call("knowledge_link", **link)
-    await call("knowledge_link", **link)
-    neighbors = await call("knowledge_neighbors", **key)
+    await call("link", **link)
+    await call("link", **link)
+    neighbors = await call("neighbors", **key)
     assert (
         neighbors["links"][0]["target_id"] == b["id"]
         and neighbors["shared_entities"][0]["entity"] == "PX45"
     )
-    assert b in await call("knowledge_search", query="미끄러짐", spaces=["gamestudio"])
+    assert b in await call("search", query="미끄러짐", spaces=["gamestudio"])
     assert [a] == await call(
-        "knowledge_search",
+        "search",
         query="미끄러짐",
         spaces=["gamestudio"],
         relation="PreferredOver",
     )
-    await call("knowledge_unlink", **link)
-    assert not (await call("knowledge_neighbors", **key))["links"]
-    await call("knowledge_update", **key, revision=1, fact="빙판 보정")
-    await call("knowledge_update", **key, revision=1, fact="stale", fail=True)
-    assert not await call("knowledge_search", query="미끄러짐", spaces=["gamestudio"])
+    await call("unlink", **link)
+    assert not (await call("neighbors", **key))["links"]
+    await call("update", **key, revision=1, fact="빙판 보정")
+    await call("update", **key, revision=1, fact="stale", fail=True)
+    assert not await call("search", query="미끄러짐", spaces=["gamestudio"])
     c = await call(
-        "knowledge_write",
+        "write",
         space="gamestudio",
         **dict(base, subject="Paladin", target="shield", fact="방패"),
     )
     assert (
-        c == (await call("knowledge_search", query="성기사", spaces=["gamestudio"]))[0]
+        c == (await call("search", query="성기사", spaces=["gamestudio"]))[0]
     )
-    assert (await call("knowledge_delete", **key, revision=2))["deleted"]
-    assert not await call("knowledge_search", query="빙판", spaces=["gamestudio"])
-    assert (await call("knowledge_restore", **key, revision=3, version=1))[
+    assert (await call("delete", **key, revision=2))["deleted"]
+    assert not await call("search", query="빙판", spaces=["gamestudio"])
+    assert (await call("restore", **key, revision=3, version=1))[
         "fact"
     ] == base["fact"]
-    assert [v["revision"] for v in await call("knowledge_history", **key)] == [
+    assert [v["revision"] for v in await call("history", **key)] == [
         4,
         3,
         2,
         1,
     ]
-    revisions = await call("knowledge_history", **key)
+    revisions = await call("history", **key)
     assert [r["operation"] for r in revisions] == ["restore", "delete", "update", "write"]
     assert revisions[0]["actor"] == dict(client="test-pc", agent="test-agent", ip="127.0.0.1")
-    audit = await call("knowledge_audit", space="gamestudio")
+    audit = await call("audit", space="gamestudio")
     own = [e for e in audit if e["id"] == a["id"]]
     assert [e["operation"] for e in own] == ["restore", "delete", "update", "unlink", "link", "write"]
     assert own[3]["target_id"] == b["id"] and all("fact" not in e for e in audit)
-    assert await call("knowledge_audit", space="gamestudio", limit=2) == audit[:2]
-    assert await call("knowledge_audit", space="gamestudio", limit=2, offset=2) == audit[2:4]
-    assert (await call("knowledge_metrics"))["peak"] >= 1
-    restored = await call("knowledge_search", query="미끄러짐", spaces=["gamestudio"])
+    assert await call("audit", space="gamestudio", limit=2) == audit[:2]
+    assert await call("audit", space="gamestudio", limit=2, offset=2) == audit[2:4]
+    assert (await call("metrics"))["peak"] >= 1
+    restored = await call("search", query="미끄러짐", spaces=["gamestudio"])
     assert [d["id"] for d in restored] == [a["id"], b["id"]]
     assert restored[0]["revision"] == 4
     unrelated = dict(**key, target_id=c["id"], relation="Related")
-    await call("knowledge_link", **unrelated)
-    assert c in await call("knowledge_search", query="미끄러짐", spaces=["gamestudio"])
-    await call("knowledge_unlink", **unrelated)
+    await call("link", **unrelated)
+    assert c in await call("search", query="미끄러짐", spaces=["gamestudio"])
+    await call("unlink", **unrelated)
     assert c not in await call(
-        "knowledge_search", query="미끄러짐", spaces=["gamestudio"]
+        "search", query="미끄러짐", spaces=["gamestudio"]
     )
 
 
@@ -157,7 +157,7 @@ async def decisions(call):
     data = dict(space="project:alpha", subject="Render Mode", relation="Decision",
                 target="A", fact="Use A", source="spec:1")
     async def record(**changes):
-        return await call("knowledge_remember", **{**data, **changes})
+        return await call("remember", **{**data, **changes})
 
     first = await record()
     assert first["status"] == "created"
@@ -169,54 +169,54 @@ async def decisions(call):
     approved = dict(**new, replaces=cid, revision=1)
     changed = await record(**approved)
     assert changed["revision"] == 2 and changed["id"] == cid
-    await call("knowledge_remember", **{**data, **approved, "fact": "stale"}, fail=True)
-    assert (await call("knowledge_read", space=data["space"], id=cid, version=1))["target"] == "A"
-    assert (await call("knowledge_read", space=data["space"], id=cid))["target"] == "B"
-    await call("knowledge_remember", **{**data, "fact": "API_KEY=example"}, fail=True)
-    await call("knowledge_delete", space=data["space"], id=cid, revision=2)
+    await call("remember", **{**data, **approved, "fact": "stale"}, fail=True)
+    assert (await call("read", space=data["space"], id=cid, version=1))["target"] == "A"
+    assert (await call("read", space=data["space"], id=cid))["target"] == "B"
+    await call("remember", **{**data, "fact": "API_KEY=example"}, fail=True)
+    await call("delete", space=data["space"], id=cid, revision=2)
     assert (await record())["status"] == "deleted"
 
 
 async def errors(call):
     """WO-06: actionable error codes; failures never change the record."""
     await call("space_create", space="gamestudio")
-    row = await call("knowledge_write", space="gamestudio", subject="오류 코드", relation="검증",
+    row = await call("write", space="gamestudio", subject="오류 코드", relation="검증",
                      target="WO-06", fact="원래 본문", source="test:wo06")
     key = dict(space="gamestudio", id=row["id"])
-    await call("knowledge_update", **key, revision=1, fact="갱신 본문")
+    await call("update", **key, revision=1, fact="갱신 본문")
     # E2
-    e = await call("knowledge_update", **key, revision=1, fact="stale", fail=True)
-    assert e["code"] == "REVISION_CONFLICT" and e["retryable"] is False and "knowledge_read" in e["next"], e
-    now = await call("knowledge_read", **key)
+    e = await call("update", **key, revision=1, fact="stale", fail=True)
+    assert e["code"] == "REVISION_CONFLICT" and e["retryable"] is False and "read" in e["next"], e
+    now = await call("read", **key)
     assert (now["revision"], now["fact"]) == (2, "갱신 본문")
     # E3
     missing = "00000000-0000-5000-8000-000000000000"
-    assert (await call("knowledge_read", space="gamestudio", id=missing, fail=True))["code"] == "NOT_FOUND"
-    assert (await call("knowledge_read", space="nospace", id=row["id"], fail=True))["code"] == "NOT_FOUND"
+    assert (await call("read", space="gamestudio", id=missing, fail=True))["code"] == "NOT_FOUND"
+    assert (await call("read", space="nospace", id=row["id"], fail=True))["code"] == "NOT_FOUND"
     # E4
-    other = await call("knowledge_write", space="gamestudio", subject="오류 코드", relation="검증",
+    other = await call("write", space="gamestudio", subject="오류 코드", relation="검증",
                        target="삭제 대상", fact="지울 본문", source="test:wo06")
-    await call("knowledge_delete", space="gamestudio", id=other["id"], revision=1)
-    e = await call("knowledge_update", space="gamestudio", id=other["id"], revision=2, fact="x", fail=True)
-    assert e["code"] == "DELETED" and "knowledge_restore" in e["next"], e
-    e = await call("knowledge_link", **key, relation="Related", target_id=other["id"], fail=True)
+    await call("delete", space="gamestudio", id=other["id"], revision=1)
+    e = await call("update", space="gamestudio", id=other["id"], revision=2, fact="x", fail=True)
+    assert e["code"] == "DELETED" and "restore" in e["next"], e
+    e = await call("link", **key, relation="Related", target_id=other["id"], fail=True)
     assert e["code"] in ("NOT_FOUND", "DELETED"), e
     # E5
-    e = await call("knowledge_remember", space="gamestudio", subject="오류 코드 결정", relation="Decision",
+    e = await call("remember", space="gamestudio", subject="오류 코드 결정", relation="Decision",
                    target="A", fact="A로 한다", source="test:wo06", replaces=row["id"], fail=True)
     assert e["code"] == "INVALID_ARGUMENT" and "replaces" in e["message"], e
-    assert not await call("knowledge_search", query="오류 코드 결정", spaces=["gamestudio"], relation="Decision")
-    assert (await call("knowledge_audit", space="gamestudio", limit=501, fail=True))["code"] == "INVALID_ARGUMENT"
+    assert not await call("search", query="오류 코드 결정", spaces=["gamestudio"], relation="Decision")
+    assert (await call("audit", space="gamestudio", limit=501, fail=True))["code"] == "INVALID_ARGUMENT"
     # E6: the CLI prints the same contract on stderr and exits 1.
     cli = subprocess.run(
-        [sys.executable, str(Path(__file__).with_name("kg.py")), "knowledge_update", "--space", "gamestudio",
+        [sys.executable, str(Path(__file__).with_name("axk.py")), "update", "--space", "gamestudio",
          "--id", row["id"], "--revision", "1", "--fact", "stale"],
         env={**os.environ, "KG_URL": URL, "KG_AGENT": "wo06-cli"}, capture_output=True, text=True, timeout=60,
     )
     out = json.loads(cli.stderr)
     assert cli.returncode == 1 and out["code"] == "REVISION_CONFLICT" and out["retryable"] is False, cli.stderr
-    assert out["tool"] == "knowledge_update" and out["next"], out
-    assert (await call("knowledge_read", **key))["revision"] == 2
+    assert out["tool"] == "update" and out["next"], out
+    assert (await call("read", **key))["revision"] == 2
 
 
 async def bulk(call):
@@ -227,23 +227,23 @@ async def bulk(call):
     items.append(dict(items[0], relation="Decision", target="A", fact="A로 한다"))
     items.append(dict(items[0], relation="Decision", target="B", fact="B로 한다"))
     items.append(dict(items[0], target="키", fact="API_KEY=example"))
-    out = await call("knowledge_remember_many", space="gamestudio", items=items)
+    out = await call("remember_many", space="gamestudio", items=items)
     assert [r["status"] for r in out["results"]] == ["created"] * 4 + ["conflict", "error"], out
     assert out["counts"] == {"created": 4, "conflict": 1, "error": 1}, out
-    again = await call("knowledge_remember_many", space="gamestudio", items=items[:3])
+    again = await call("remember_many", space="gamestudio", items=items[:3])
     assert [r["status"] for r in again["results"]] == ["duplicate"] * 3, again
     ids = [r["id"] for r in out["results"][:3]]
-    found = await call("knowledge_search", query="일괄 주체 검증", spaces=["gamestudio"], mode="local")
+    found = await call("search", query="일괄 주체 검증", spaces=["gamestudio"], mode="local")
     assert set(ids) <= {r["id"] for r in found}, found
-    history = await call("knowledge_history", space="gamestudio", id=ids[0])
+    history = await call("history", space="gamestudio", id=ids[0])
     assert history[0]["actor"]["agent"] == "test-agent"
     links = [dict(relation="Supports", target_id=t) for t in ids[1:]] + [dict(relation="Supports", target_id=ids[0])]
-    linked = await call("knowledge_link_many", space="gamestudio", id=ids[0], links=links)
+    linked = await call("link_many", space="gamestudio", id=ids[0], links=links)
     assert [r["status"] for r in linked["results"]] == ["linked", "linked", "error"], linked
-    again = await call("knowledge_link_many", space="gamestudio", id=ids[0], links=links)
+    again = await call("link_many", space="gamestudio", id=ids[0], links=links)
     assert [r["status"] for r in again["results"]] == ["exists", "exists", "error"], again
-    assert len((await call("knowledge_neighbors", space="gamestudio", id=ids[0]))["links"]) == 2
-    e = await call("knowledge_remember_many", space="gamestudio", items=[], fail=True)
+    assert len((await call("neighbors", space="gamestudio", id=ids[0]))["links"]) == 2
+    e = await call("remember_many", space="gamestudio", items=[], fail=True)
     assert e["code"] == "INVALID_ARGUMENT", e
 
 
@@ -252,42 +252,42 @@ async def open_access(call):
     await call("space_create", space="gamestudio")
     row = dict(subject="개방", relation="검증", target="LAN", fact="자격 없이 기록", source="test:kg42")
     for space in ["personal", "project:alpha", "gamestudio"]:
-        assert (await call("knowledge_write", space=space, **row))["revision"] == 1
-    assert await call("knowledge_search", query="PX45", spaces=["personal", "gamestudio"])
+        assert (await call("write", space=space, **row))["revision"] == 1
+    assert await call("search", query="PX45", spaces=["personal", "gamestudio"])
     # WO-15 H2 / WO-16: the default mode is auto; spaces outside the external allowlist answer locally
     # and say why.
-    found = await call("knowledge_search", raw=True, query="PX45", spaces=["gamestudio"])
+    found = await call("search", raw=True, query="PX45", spaces=["gamestudio"])
     assert (found["mode"], found.get("reason")) == ("local", "space_policy"), found
-    assert (await call("knowledge_metrics"))["peak"] >= 1
+    assert (await call("metrics"))["peak"] >= 1
     # WO-17 D2: build and tool-list digests are stable and describe this server.
     info = await call("server_info", raw=True)
     assert info == await call("server_info", raw=True), info
     assert info["tools"]["count"] >= 19 and info["search"]["default_mode"] == "auto", info
     assert all(len(info[k]) == 12 for k in ("code", "cli", "skill")), info
-    await call("knowledge_audit", space="gamestudio", limit=501, fail=True)
-    # WO-03: chunk records expose their neighbours in knowledge_read and their position in search.
+    await call("audit", space="gamestudio", limit=501, fail=True)
+    # WO-03: chunk records expose their neighbours in read and their position in search.
     src = "gamestudio:docs/seg.md chunk={}/2 sha256=" + "ef" * 8 + " bytes=1 extractor=import_studio/2"
     parts = [
-        await call("knowledge_write", space="gamestudio", subject="세그먼트", relation="documents",
+        await call("write", space="gamestudio", subject="세그먼트", relation="documents",
                    target=f"docs/seg.md#{i}/2", fact=f"이어 읽기 조각 {i}", source=src.format(i))
         for i in (2, 1)
     ]
-    head = await call("knowledge_read", space="gamestudio", id=parts[1]["id"])
+    head = await call("read", space="gamestudio", id=parts[1]["id"])
     assert head["segment"] == dict(document="docs/seg.md", version="ef" * 8, index=1, total=2,
                                    previous=None, next=parts[0]["id"]), head["segment"]
-    found = await call("knowledge_search", query="이어 읽기 조각", spaces=["gamestudio"], mode="local")
+    found = await call("search", query="이어 읽기 조각", spaces=["gamestudio"], mode="local")
     assert {r["segment"]["index"] for r in found if r["id"] in {p["id"] for p in parts}} == {1, 2}
-    # WO-07: read-only relation candidates; approval stays with knowledge_link.
+    # WO-07: read-only relation candidates; approval stays with link.
     n, q = [
-        await call("knowledge_write", space="gamestudio", subject=s, relation="DocumentedIn",
+        await call("write", space="gamestudio", subject=s, relation="DocumentedIn",
                    target="docs/rel.md", fact=f, source=src)
         for s, f, src in [("R: N - 기준", "기준 동작.", "docs/rel.md:1"),
                           ("R: Q - 보정", "N의 재생 규칙을 유지한다.", "docs/rel.md:9")]
     ]
-    found = await call("knowledge_suggest_links", space="gamestudio", id=q["id"])
+    found = await call("suggest_links", space="gamestudio", id=q["id"])
     assert [(c["relation"], c["target"]["id"]) for c in found["candidates"]] == [("BuildsOn", n["id"])], found
-    assert not (await call("knowledge_neighbors", space="gamestudio", id=q["id"]))["links"]
-    await call("knowledge_suggest_links", space="gamestudio", id=q["id"], limit=21, fail=True)
+    assert not (await call("neighbors", space="gamestudio", id=q["id"]))["links"]
+    await call("suggest_links", space="gamestudio", id=q["id"], limit=21, fail=True)
 
 
 async def main():

@@ -1,11 +1,11 @@
-#!/home/lordkeios/PROJECTS/knowledge-service/.venv/bin/python
-"""Incremental GameStudio -> knowledge graph sync through the MCP API (kg.run_session/kg.call).
+#!/home/lordkeios/PROJECTS/axknowledge-service/.venv/bin/python
+"""Incremental GameStudio -> knowledge graph sync through the MCP API (axk.run_session/axk.call).
 
 Records come from import_studio.records(root) exactly as migrate.py imported them. Each record is
 tracked by a logical key (subject, relation, file#chunk) in a local state file holding the claim id,
 the revision and a hash of the content this tool last saw on the server. Changed records are
-patched with knowledge_update, vanished ones are soft-deleted with knowledge_delete, returning ones
-are restored with knowledge_restore. A claim whose server revision or content differs from the
+patched with update, vanished ones are soft-deleted with delete, returning ones
+are restored with restore. A claim whose server revision or content differs from the
 state was changed by someone else and is never touched again.
 
   incremental.py ROOT --init            read-only check of the existing graph (no state written)
@@ -30,14 +30,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-import kg
+import axk
 from graph import FIELDS, prepare
 from import_studio import records, verify
 
 SPACE = "gamestudio"
 STATE_VERSION = 1
 DEFAULT_STATE = Path(
-    os.getenv("KG_HOME", Path.home() / ".local/share/knowledge-service")
+    os.getenv("KG_HOME", Path.home() / ".local/share/axknowledge")
 ) / "incremental-state.json"
 DEFAULT_MAX_DELETES = 100
 DELETE_RATIO = 0.25
@@ -226,19 +226,19 @@ def entry_for(rec: dict, cid: str, revision: int, status: str, digest: str) -> d
 
 
 class Remote:
-    """Thin knowledge_* wrapper over an MCP client from kg.run_session."""
+    """Thin wrapper of the record tools over an MCP client from axk.run_session."""
 
     def __init__(self, client: Any, tools: list[Any]):
         self.client, self.tools = client, tools
 
     async def _call(self, tool: str, **arguments: Any) -> dict:
-        return await kg.call(self.client, tool, dict(space=SPACE, **arguments), self.tools)
+        return await axk.call(self.client, tool, dict(space=SPACE, **arguments), self.tools)
 
     async def read(self, cid: str) -> dict | None:
         try:
-            row = await self._call("knowledge_read", id=cid, offset=0, length=12000)
-        except kg.CliError as exc:
-            if exc.exit_code == kg.EXIT_TOOL and "not found" in str(exc):
+            row = await self._call("read", id=cid, offset=0, length=12000)
+        except axk.CliError as exc:
+            if exc.exit_code == axk.EXIT_TOOL and "not found" in str(exc):
                 return None
             raise
         if row.get("truncated"):
@@ -246,16 +246,16 @@ class Remote:
         return row
 
     async def write(self, rec: dict) -> dict:
-        return await self._call("knowledge_write", **{k: rec[k] for k in FIELDS})
+        return await self._call("write", **{k: rec[k] for k in FIELDS})
 
     async def update(self, cid: str, revision: int, patch: dict) -> dict:
-        return await self._call("knowledge_update", id=cid, revision=revision, **patch)
+        return await self._call("update", id=cid, revision=revision, **patch)
 
     async def delete(self, cid: str, revision: int) -> dict:
-        return await self._call("knowledge_delete", id=cid, revision=revision)
+        return await self._call("delete", id=cid, revision=revision)
 
     async def restore(self, cid: str, revision: int, version: int) -> dict:
-        return await self._call("knowledge_restore", id=cid, revision=revision, version=version)
+        return await self._call("restore", id=cid, revision=revision, version=version)
 
 
 def untouched(entry: dict, row: dict | None, deleted: bool) -> bool:
@@ -323,8 +323,8 @@ async def apply_plan(plan: Plan, state: dict, current: dict, remote: Any, persis
         for key in keys:
             try:
                 await action(key)
-            except kg.CliError as exc:
-                if exc.exit_code != kg.EXIT_TOOL:
+            except axk.CliError as exc:
+                if exc.exit_code != axk.EXIT_TOOL:
                     raise
                 done["errors"] += 1
                 print(json.dumps({"error": str(exc), "file": entries.get(key, {}).get("file") or file_of(current[key])},
@@ -403,9 +403,9 @@ async def sync(
 def mcp_connect(url: str) -> Callable[[Callable[[Any], Any]], Any]:
     async def connect(action):
         async def session(client):
-            return await action(Remote(client, await kg.list_all_tools(client)))
+            return await action(Remote(client, await axk.list_all_tools(client)))
 
-        return await kg.run_session(url, session)
+        return await axk.run_session(url, session)
 
     return connect
 
@@ -416,7 +416,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--apply", action="store_true", help="mutate (graph, or state with --init)")
     p.add_argument("--init", action="store_true", help="build the baseline from the existing graph")
     p.add_argument("--state", type=Path, default=DEFAULT_STATE)
-    p.add_argument("--max-deletes", type=kg.nonneg_int, default=DEFAULT_MAX_DELETES)
+    p.add_argument("--max-deletes", type=axk.nonneg_int, default=DEFAULT_MAX_DELETES)
     p.add_argument("--allow-mass-delete", action="store_true")
     args = p.parse_args(argv)
     state_path = args.state.expanduser().resolve()
@@ -425,20 +425,20 @@ def main(argv: list[str] | None = None) -> int:
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        return kg.fail("another incremental run holds the lock", 4)
+        return axk.fail("another incremental run holds the lock", 4)
     try:
         summary = asyncio.run(
             sync(args.root.expanduser().resolve(), state_path, apply=args.apply, init=args.init,
                  max_deletes=args.max_deletes, allow_mass_delete=args.allow_mass_delete,
-                 connect=mcp_connect(os.environ.get("KG_URL") or kg.DEFAULT_URL))
+                 connect=mcp_connect(os.environ.get("KG_URL") or axk.DEFAULT_URL))
         )
     except SyncError as exc:
-        return kg.fail(str(exc), 2)
-    except kg.CliError as exc:
-        return kg.fail(str(exc), exc.exit_code)
+        return axk.fail(str(exc), 2)
+    except axk.CliError as exc:
+        return axk.fail(str(exc), exc.exit_code)
     finally:
         lock.close()
-    kg.emit(summary)
+    axk.emit(summary)
     return 1 if summary.get("applied", {}).get("errors") else 0
 
 

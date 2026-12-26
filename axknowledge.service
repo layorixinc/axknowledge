@@ -4,8 +4,8 @@ After=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
-WorkingDirectory=%h/PROJECTS/knowledge-service
-ExecStart=%h/PROJECTS/knowledge-service/.venv/bin/python -B server.py
+WorkingDirectory=%h/PROJECTS/axknowledge-service
+ExecStart=%h/PROJECTS/axknowledge-service/.venv/bin/python -B server.py
 Restart=on-failure
 RestartSec=5
 Environment=OPENBLAS_NUM_THREADS=2

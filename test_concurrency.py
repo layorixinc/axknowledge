@@ -84,16 +84,16 @@ def ids(found):
 async def distinct(clients, n):
     tag = f"{RUN}d{n}"
     written = await asyncio.gather(
-        *(c.ok(f"write@{n}", "knowledge_write", **claim(tag, i)) for i, c in enumerate(clients))
+        *(c.ok(f"write@{n}", "write", **claim(tag, i)) for i, c in enumerate(clients))
     )
     assert len(ids(written)) == n and all(w["revision"] == 1 for w in written)
     read = await asyncio.gather(
-        *(c.ok(f"read@{n}", "knowledge_read", space=SPACE, id=w["id"]) for c, w in zip(clients, written))
+        *(c.ok(f"read@{n}", "read", space=SPACE, id=w["id"]) for c, w in zip(clients, written))
     )
     assert [r["fact"] for r in read] == [w["fact"] for w in written]
     found = await asyncio.gather(
         *(
-            c.ok(f"search@{n}", "knowledge_search", query=f"loadz{tag}x{i}", spaces=[SPACE], mode="local")
+            c.ok(f"search@{n}", "search", query=f"loadz{tag}x{i}", spaces=[SPACE], mode="local")
             for i, c in enumerate(clients)
         )
     )
@@ -103,19 +103,19 @@ async def distinct(clients, n):
 
 
 async def cas(clients, n):
-    base = await clients[0].ok(f"write@{n}", "knowledge_write", **claim(f"{RUN}cas{n}", 0))
+    base = await clients[0].ok(f"write@{n}", "write", **claim(f"{RUN}cas{n}", 0))
     key = dict(space=SPACE, id=base["id"])
     results = await asyncio.gather(
         *(
-            c.call(f"cas@{n}", "knowledge_update", **key, revision=1, fact=f"winner {c.agent}")
+            c.call(f"cas@{n}", "update", **key, revision=1, fact=f"winner {c.agent}")
             for c in clients
         )
     )
     winners = [c for c, (good, _) in zip(clients, results) if good]
     assert len(winners) == 1, f"{len(winners)} CAS winners at {n}"
-    current = await clients[0].ok(f"read@{n}", "knowledge_read", **key)
+    current = await clients[0].ok(f"read@{n}", "read", **key)
     assert current["revision"] == 2 and current["fact"] == f"winner {winners[0].agent}"
-    history = await clients[0].ok(f"read@{n}", "knowledge_history", **key)
+    history = await clients[0].ok(f"read@{n}", "history", **key)
     assert [h["revision"] for h in history] == [2, 1]
     actor = history[0]["actor"]
     assert actor["client"] == "load" and actor["agent"] == winners[0].agent, actor
@@ -129,14 +129,14 @@ async def mixed(clients, n, existing):
 
     async def one(i, c):
         if i % 2 == 0:
-            w = await c.ok(f"mixed@{n}", "knowledge_write", **claim(tag, i))
+            w = await c.ok(f"mixed@{n}", "write", **claim(tag, i))
             assert w["revision"] == 1
             return
         target = existing[i % len(existing)]
-        r = await c.ok(f"mixed@{n}", "knowledge_read", space=SPACE, id=target["id"])
+        r = await c.ok(f"mixed@{n}", "read", space=SPACE, id=target["id"])
         assert r["id"] == target["id"]
         word = target["fact"].split()[-1]
-        f = await c.ok(f"mixed@{n}", "knowledge_search", query=word, spaces=[SPACE], mode="local")
+        f = await c.ok(f"mixed@{n}", "search", query=word, spaces=[SPACE], mode="local")
         assert target["id"] in ids(f)
 
     await asyncio.gather(*(one(i, c) for i, c in enumerate(clients)))
@@ -158,7 +158,7 @@ async def export_during_writes(clients, n):
 
     task = asyncio.to_thread(exporter)
     written, _ = await asyncio.gather(
-        asyncio.gather(*(c.ok(f"write@{n}", "knowledge_write", **claim(tag, i)) for i, c in enumerate(clients))),
+        asyncio.gather(*(c.ok(f"write@{n}", "write", **claim(tag, i)) for i, c in enumerate(clients))),
         task,
     )
     for data in filter(None, attempts):
@@ -199,7 +199,7 @@ async def main():
         await admin.ok("setup", "space_create", space=SPACE)
         for n in LEVELS:
             await level(n)
-        events = await admin.ok("audit", "knowledge_audit", space=SPACE, limit=50)
+        events = await admin.ok("audit", "audit", space=SPACE, limit=50)
         assert isinstance(events, list) and events
     finally:
         await admin.http.aclose()

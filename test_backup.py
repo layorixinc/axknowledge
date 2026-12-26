@@ -104,7 +104,7 @@ class BackupTests(unittest.TestCase):
                 backup.restore(target, data, ["missing"])
             self.assertEqual(backup.export(target), restored)
         leftover = subprocess.run(
-            ["docker", "ps", "-aq", "--filter", "label=knowledge-backup=verify", "--filter", f"publish={port}"],
+            ["docker", "ps", "-aq", "--filter", "label=axknowledge-backup=verify", "--filter", f"publish={port}"],
             capture_output=True, text=True,
         ).stdout.strip()
         self.assertEqual(leftover, "")

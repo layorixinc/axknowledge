@@ -8,7 +8,7 @@ from errors import Conflict, NotFound, describe
 BULK = 50
 
 
-RULES = Path.home() / '.local/share/knowledge-service/projects.json'
+RULES = Path.home() / '.local/share/axknowledge/projects.json'
 
 
 def resolve(cwd, rules):

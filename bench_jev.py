@@ -9,7 +9,7 @@ from retrieval import tokens
 from migrate import legacy
 
 ROOT = Path(__file__).parent
-OUT = Path.home() / ".local/share/knowledge-service/s02.jsonl"
+OUT = Path.home() / ".local/share/axknowledge/s02.jsonl"
 NEW = [
     (114, "망토 끝단을 두 곡선으로 강제한 탓에 주름이 사라진 걸 다룬 단계는?"),
     (44, "Smear 대신 초승달 궤적과 검 끝 예광을 넣은 실험은?"),
