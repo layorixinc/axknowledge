@@ -5,6 +5,7 @@ from contextvars import ContextVar
 
 from redis.asyncio import Redis
 
+import guide
 from hybrid import Engine, allowlist
 from provider import Provider
 from storage.storage_mcp import Storage, register as register_storage
@@ -36,7 +37,7 @@ LAN = ipaddress.ip_network(os.getenv("KG_LAN", "192.168.219.0/24"))
 # KG-42: no credentials or per-space grants. Any client inside KG_LAN may read and write every
 # space; Host/Origin checks in `guarded` still stop browser-borne (CSRF, DNS rebinding) requests.
 store = Knowledge()
-server = MCPServer("ax")
+server = MCPServer("ax", instructions=guide.INSTRUCTIONS)
 
 
 def tool(fn):
@@ -299,6 +300,21 @@ async def server_info() -> dict[str, object]:
 register_storage(tool, storage, grade.get)
 
 
+# WO-23: usage texts an MCP-only client can read; loaded once, served to anonymous callers too.
+GUIDE = {uri: guide.text(uri) for uri in guide.RESOURCES}
+
+
+def guide_resource(uri, about):
+    def read() -> str:
+        return GUIDE[uri]
+
+    server.resource(uri, name=uri.removeprefix("ax://"), description=about, mime_type="text/markdown")(read)
+
+
+for uri, (_, about) in guide.RESOURCES.items():
+    guide_resource(uri, about)
+
+
 @tool
 async def knowledge_metrics() -> dict[str, object]:
     """Process-wide request and search counters. No query strings or record contents."""
@@ -434,6 +450,9 @@ async def guarded(scope, receive, send):
             return await deny(scope, receive, send)
         if path == "/" or path.startswith("/assets/"):
             return await static(scope, receive, send)
+        if path == "/mcp.md" and scope["method"] == "GET":
+            return await Response(GUIDE["ax://installation"], media_type="text/markdown; charset=utf-8",
+                                  headers={"X-Content-Type-Options": "nosniff"})(scope, receive, send)
         if (not path.startswith("/api/") or scope["method"] != "POST"
                 or headers.get(b"origin") != b"http://" + authority
                 or headers.get(b"content-type") != b"application/json"):

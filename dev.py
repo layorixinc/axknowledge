@@ -108,6 +108,7 @@ def sandbox(home, command, lan=None):
                     "test_segments_db",
                     "test_search",
                 "test_storage",
+                "test_discovery",
                     "test_search_rank",
         "test_search_norm",
                     "test_relations",

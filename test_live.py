@@ -369,6 +369,30 @@ async def storage_http():
         assert ok.status_code == 200 and len(ok.json()["result"]["tools"]) == 27
 
 
+async def discovery():
+    # WO-23 D1-D3: an MCP-only client finds instructions, resources and the HTTP guide.
+    async with httpx.AsyncClient(trust_env=False) as client:
+        async with (
+            streamable_http_client(URL, http_client=client) as (r, w),
+            ClientSession(r, w) as session,
+        ):
+            init = await session.initialize()
+            assert init.server_info.name == "ax" and len(init.instructions) <= 4000, init.server_info
+            listed = {str(res.uri) for res in (await session.list_resources()).resources}
+            assert listed == {"ax://skill", "ax://installation", "ax://examples"}, listed
+            for uri in listed:
+                assert uri in init.instructions, uri
+            skill = (await session.read_resource("ax://skill")).contents[0].text
+            assert skill == (Path(__file__).parent / "skills/axknowledge/SKILL.md").read_text()
+        web = URL.removesuffix("/mcp")
+        authority = web.removeprefix("http://")
+        guide = await client.get(web + "/mcp.md", headers={"Host": authority})
+        assert guide.status_code == 200 and guide.headers["content-type"].startswith("text/markdown"), guide
+        assert "/mcp" in guide.text and "knowledge_search" in guide.text
+        assert (await client.get(web + "/mcp.md", headers={"Host": "evil.example"})).status_code == 403
+        assert (await client.post(web + "/mcp.md", headers={"Host": authority})).status_code == 403
+
+
 async def main():
     async with httpx.AsyncClient(trust_env=False) as client:
         assert (
@@ -381,6 +405,7 @@ async def main():
     await exercise(storage_admin, Authorization="Bearer " + token("admin"))
     await exercise(storage_general, Authorization="Bearer " + token("general"))
     await storage_http()
+    await discovery()
     await exercise(errors)
     await exercise(bulk)
     print(
