@@ -105,6 +105,7 @@ def sandbox(home, command, lan=None):
                     "test_errors",
                     "test_dedupe",
         "test_eval",
+        "test_cli",
         "test_eval_modes",
         "test_wo09b",
                     "test_revisions",

@@ -97,6 +97,23 @@ def registry():
         os.replace(tmp.name, RULES)
 
 
+def versions(info, cli, skill):
+    """WO-17: compare this PC's CLI and installed skill with the server build."""
+    from version import file_digest
+    if info is None:
+        return dict(server=None, advice=['Server has no server_info tool: it predates WO-17; update the server.'])
+    cli_current = file_digest(cli) == info['cli']
+    skill_current = file_digest(skill) == info['skill'] if skill.exists() and info.get('skill') else None
+    advice = []
+    if not cli_current:
+        advice.append('This kg CLI differs from the server copy: update kg.py on this PC.')
+    if skill_current is False:
+        advice.append('The installed knowledge skill differs from the server copy: update the skill.')
+    advice.append(f"MCP sessions should list {info['tools']['count']} tools (schema {info['tools']['schema']}); "
+                  'reconnect the knowledge MCP server if yours differ.')
+    return dict(server=info, cli_current=cli_current, skill_current=skill_current, advice=advice)
+
+
 def run(ns, url, kg):
     root = Path.cwd().resolve()
     cmd = ns.command
@@ -119,10 +136,17 @@ def run(ns, url, kg):
         owner = next(p for p in (root, *root.parents) if str(p) in rules)
         if (owner / '.omp/knowledge.json').exists() and read_descriptor(owner)['searchSpaces'] != spaces:
             raise ValueError('Local mapping differs from project metadata')
-        available = asyncio.run(kg.run_session(url, lambda c: kg.call(c, 'space_list', {})))['result']
+        async def check(client):
+            tools = await kg.list_all_tools(client)
+            available = (await kg.call(client, 'space_list', {}, tools))['result']
+            names = {t.name for t in tools}
+            info = await kg.call(client, 'server_info', {}, tools) if 'server_info' in names else None
+            return available, info
+        available, info = asyncio.run(kg.run_session(url, check))
         if spaces[0] not in available:
             raise ValueError('Primary space unavailable or access denied')
-        return dict(status='connected', primary=spaces[0], unavailable=[s for s in spaces if s not in available])
+        return dict(status='connected', primary=spaces[0], unavailable=[s for s in spaces if s not in available],
+                    **versions(info, Path(kg.__file__), Path.home() / '.omp/agent/skills/knowledge/SKILL.md'))
     pending = {p: v for p, v in rules.items() if isinstance(v, dict)}
     if cmd != 'sync' or ns.current:
         pending = {p: v for p, v in pending.items() if Path(p) in (root, *root.parents)}

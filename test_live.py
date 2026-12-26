@@ -254,11 +254,16 @@ async def open_access(call):
     for space in ["personal", "project:alpha", "gamestudio"]:
         assert (await call("knowledge_write", space=space, **row))["revision"] == 1
     assert await call("knowledge_search", query="PX45", spaces=["personal", "gamestudio"])
-    # WO-15 H2: the default mode is hybrid; spaces outside the external allowlist answer locally
+    # WO-15 H2 / WO-16: the default mode is auto; spaces outside the external allowlist answer locally
     # and say why.
     found = await call("knowledge_search", raw=True, query="PX45", spaces=["gamestudio"])
     assert (found["mode"], found.get("reason")) == ("local", "space_policy"), found
     assert (await call("knowledge_metrics"))["peak"] >= 1
+    # WO-17 D2: build and tool-list digests are stable and describe this server.
+    info = await call("server_info", raw=True)
+    assert info == await call("server_info", raw=True), info
+    assert info["tools"]["count"] >= 19 and info["search"]["default_mode"] == "auto", info
+    assert all(len(info[k]) == 12 for k in ("code", "cli", "skill")), info
     await call("knowledge_audit", space="gamestudio", limit=501, fail=True)
     # WO-03: chunk records expose their neighbours in knowledge_read and their position in search.
     src = "gamestudio:docs/seg.md chunk={}/2 sha256=" + "ef" * 8 + " bytes=1 extractor=import_studio/2"

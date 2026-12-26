@@ -14,7 +14,12 @@ def chunk(i, n=3):
     return f"gamestudio:docs/r.md chunk={i}/{n} sha256={SHA}"
 
 
+FILLER = "렌더 조건과 폴더 구조를 정리했다. " * 150
 DOCS = [
+    # P3 (WO-14): the answer is a section deep inside a long report.
+    ("report", "Spine 실험 보고서", FILLER + "## 시각 평가 상위 5개\n완성 렌더를 비교해 T1이 1위다. " + FILLER,
+     "synthetic:report"),
+    ("partial", "렌더 모음", "상위 폴더 5곳에서 렌더를 모았다. 평가 메모를 붙였다.", "synthetic:partial"),
     # S1: the old tokenizer split "4.8" into 4 and 8, which this record also contains.
     ("v48", "엔진 결정: 웹 내보내기", "Godot 4.8 웹 내보내기를 검증했다.", "synthetic:v48"),
     ("v472", "엔진 결정: 데스크톱", "Godot 4.7.2로 4개 플랫폼에서 8회 빌드했다. 4 IK와 8방향.", "synthetic:v472"),
@@ -68,6 +73,16 @@ class Normalization(unittest.TestCase):
 
     def test_s3_cause_question_reaches_the_cause_chunk(self):
         self.assertLessEqual(self.rank("몸통이 출렁거린 건 왜 그랬어?", "cause") or 99, 3)
+
+    def test_p3_long_report_section_is_excerpted(self):
+        found = self.search("시각 평가 상위 5")
+        report = next(d for d in found if d["id"] == self.ids["report"])
+        excerpt = report["excerpt"]
+        self.assertIn("시각 평가 상위 5개", excerpt["text"])
+        fact = next(d for _, s, d, _ in DOCS if s == "Spine 실험 보고서")
+        self.assertEqual(fact[excerpt["offset"]:excerpt["offset"] + len(excerpt["text"])], excerpt["text"])
+        # A record whose words sit in its visible start needs no excerpt.
+        self.assertNotIn("excerpt", next(d for d in found if d["id"] == self.ids["partial"]))
 
     def test_s4_known_word_keeps_its_spelling(self):
         found = self.search("평가 기준")

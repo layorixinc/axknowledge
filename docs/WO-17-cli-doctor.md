@@ -1,6 +1,6 @@
 # WO-17 CLI 옵션 통일과 `kg doctor` 버전·스키마 정보
 
-상태: 기획 확정 · 설계 확정 · 구현 미착수
+상태: 구현 완료 · 운영 반영 완료 (2026-12-26)
 
 근거: GameStudio 제안(2026-12-26) P1 "CLI 명령어 일관성", P1 "MCP 버전과 도구 목록 동기화", 사용자 승인.
 
@@ -48,3 +48,21 @@
 | D1 | 단위 | `server_info` 해시 함수: 파일 내용이 바뀌면 해시가 바뀌고, 순서는 결정적 | 통과 |
 | D2 | 격리 | `test_live`: `server_info`의 `tools.count`가 실제 도구 수와 같고, 스키마 해시가 2회 호출에서 같음 | 통과 |
 | D3 | 라이브 | 개발 서버에서 `kg doctor` | `server`, `cli_current`, `skill_current`, `advice` 출력 |
+
+## 3. 결과 (2026-12-26)
+
+| 시나리오 | 결과 |
+|---|---|
+| C1-C3, D1, D3 | 통과(`test_cli` 6). `remember -s`는 기본 공간과 같으면 통과, 다르면 연결 전에 USAGE로 거절한다 |
+| D2 | 통과(`test_live`): `server_info` 두 번 호출 결과가 같고, 도구 19개, 기본 auto |
+| 회귀 | `dev.py verify` 147 OK |
+
+- **구현 중 바로잡은 것:** 전역 `kg`는 `~/.local/bin/kg` 심볼릭 링크로 실행된다. 처음 구현은 파일 이름까지 해시해서 같은 파일인데도 `cli_current=false`가 나왔다(운영 첫 점검에서 발견). CLI와 스킬 비교를 내용 해시(`file_digest`)로 바꿨다. 링크 회귀 시험도 추가했다.
+- **운영 반영:**
+  - 백업 `knowledge-20261226T072621435686Z`(격리 복구 검증 통과).
+  - 롤백 사본 `rollback-wo14-17-20261226T162620.tar.gz`.
+  - 배포 파일: `kg.py`(실행 권한 유지), `enrollment.py`, `server.py`, `version.py`(신규), `retrieval.py`, `graph.py`, `paging.py`, `provider.py`, `bench_hybrid.py`, `bench_jev.py`, 테스트(`test_cli`·`test_search`·`test_search_norm`·`test_live`).
+- **운영 점검:**
+  - sandbox에서 `kg doctor`: `cli_current=true`, `skill_current=true`, 도구 19(schema `c0f1c5361786`), 기본 auto, 외부 all.
+  - `kg recall --limit 3`: 1위 `project:sandbox` 결정 `09f139b8`.
+  - `kg remember -s gamestudio`(sandbox에서): 연결 전에 거절됐다.

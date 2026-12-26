@@ -4,7 +4,8 @@ import asyncio, json, re, statistics, sys, time
 from pathlib import Path
 import httpx2 as httpx
 from provider import credential, snippet
-from graph import Knowledge, prepare, tokens
+from graph import Knowledge, prepare
+from retrieval import tokens
 from migrate import legacy
 
 ROOT = Path(__file__).parent

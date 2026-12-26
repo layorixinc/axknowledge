@@ -38,11 +38,12 @@ def page(rows, offset, budget):
     for row in rows[offset:]:
         item = row.copy()
         clipped = []
+        # WO-14: with an excerpt at the evidence, the start of the body only needs to orient.
         for key, cap in [
             ("subject", 128),
             ("target", 128),
             ("source", 180),
-            ("fact", 540),
+            ("fact", 200 if "excerpt" in item else 540),
         ]:
             if len(item[key]) > cap:
                 clipped.append(key)

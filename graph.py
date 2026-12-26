@@ -6,8 +6,8 @@ import threading
 from collections import defaultdict
 from contextvars import ContextVar
 from retrieval import (
-    CAUSE_TEXT, VERSION, asks_cause, candidates, expand, identifiers, matched_words, query_words, rank, short,
-    shorten, words,
+    CAUSE_TEXT, PASSAGE, PREVIEW, asks_cause, candidates, expand, identifiers, matched_words, passage,
+    query_words, rank, short, shorten, tokens,
 )
 from dedupe import group
 from errors import Conflict, Deleted, NotFound
@@ -89,17 +89,6 @@ def unpack(space, row):
         timestamp=at,
         **json.loads(body),
     )
-
-
-def tokens(text, parts=True):
-    for word in words(text):
-        yield word
-        if VERSION.fullmatch(word):
-            # Documents also index a version's numbers; a query asks for the whole version.
-            if parts:
-                yield from word.split(".")
-        elif len(word) > 2 and "가" <= word[0] <= "힣":
-            yield from (word[i : i + 2] for i in range(len(word) - 1))
 
 
 def synchronized(fn):
@@ -531,6 +520,12 @@ class Knowledge:
                     # WO-09: let the consumer see which asked words this result contains.
                     d["matched"] = matched_words(asked, present, groups)
                     d["unmatched"] = [w for w in asked if w not in d["matched"]]
+                    if len(d["fact"]) > PASSAGE:
+                        # WO-14: hand the consumer the passage where the asked words gather. Relaxing
+                        # the long-record penalty by the same measure lost ranks (docs/WO-14).
+                        start, end, focus = passage(d["fact"], asked, groups)
+                        if end > PREVIEW and focus > 0:
+                            d["excerpt"] = dict(offset=start, text=d["fact"][start:end])
                     yield (
                         d["id"],
                         (

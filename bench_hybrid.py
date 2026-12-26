@@ -5,7 +5,8 @@ import numpy as np
 import httpx2 as httpx
 from bench_jev import OUT
 from provider import credential, snippet, compact, MODEL, API
-from graph import Knowledge, claim_rows, CURRENT, tokens
+from graph import Knowledge, claim_rows, CURRENT
+from retrieval import tokens
 from import_studio import redact
 
 CACHE = OUT.parent / "s03-05"

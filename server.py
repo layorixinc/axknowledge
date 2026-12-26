@@ -5,6 +5,7 @@ from paging import page, read_part
 import ipaddress
 import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
 
@@ -15,6 +16,7 @@ from starlette.responses import Response
 from graph import Knowledge, actor
 from capacity import Admission, Busy
 from errors import Overloaded, describe
+from version import digest, file_digest, schema_digest
 from functools import wraps
 from mcp.server.mcpserver.exceptions import ToolError
 from studio import Studio, static
@@ -54,6 +56,7 @@ policy = data_dir / "external-spaces.json"
 # WO-16: ["*"] allows external search in every space; the set is filled at startup and on create.
 external, everything = allowlist(json.loads(policy.read_text()) if policy.exists() else [])
 engine = Engine(store, data_dir, external)
+DEFAULT_MODE = "auto"  # WO-16
 admission = Admission()
 writers = defaultdict(asyncio.Lock)
 commits = set()
@@ -182,7 +185,7 @@ async def knowledge_search(
     spaces: list[str],
     limit: int = 8,
     relation: str | None = None,
-    mode: str = "auto",
+    mode: str = DEFAULT_MODE,
     offset: int = 0,
     budget: int = 12000,
     revisions: str = "current",
@@ -232,6 +235,28 @@ async def knowledge_history(space: str, id: str) -> list[dict]:
 async def knowledge_audit(space: str, limit: int = 50, offset: int = 0) -> list[dict]:
     """Recent claim and link changes since auditing began. Page by offset, limit 1..50. Client/agent labels are self-reported."""
     return await asyncio.to_thread(store.audit, space, limit, offset)
+
+
+# WO-17: digests computed once at startup let clients tell stale CLI, skill or tool lists apart.
+CODE = Path(__file__).resolve().parent
+BUILD = dict(
+    code=digest([*CODE.glob("*.py"), CODE / "vocabulary.json"]),
+    cli=file_digest(CODE / "kg.py"),
+    skill=file_digest(CODE / "skills/knowledge/SKILL.md") if (CODE / "skills/knowledge/SKILL.md").exists() else None,
+    started=datetime.now(UTC).isoformat(timespec="seconds"),
+)
+
+
+@tool
+async def server_info() -> dict[str, object]:
+    """Server build and tool-list digests, default search mode and external-search policy.
+    If `tools.schema` differs from the tool list your session loaded, reconnect the MCP server."""
+    tools = [t.model_dump(by_alias=True) for t in await server.list_tools()]
+    return dict(
+        **BUILD,
+        tools=dict(count=len(tools), schema=schema_digest(tools)),
+        search=dict(default_mode=DEFAULT_MODE, external="all" if everything else sorted(external)),
+    )
 
 
 @tool

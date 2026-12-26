@@ -172,14 +172,28 @@ def _build_read(p):
     p.add_argument("--version",type=positive_int)
 
 
-def _build_search(p):
+def add_search_options(p, budget):
+    """WO-17: the options every search command accepts (search, recall)."""
     p.add_argument("query", type=nonempty(), help="search query")
-    p.add_argument("--mode", choices=("auto","hybrid","local"), default="auto", help="auto: vector search plus a Jev judge; hybrid: vector search only; local never sends queries externally")
-    p.add_argument("--offset", type=nonneg_int, default=0)
-    p.add_argument("--budget", type=positive_int, default=12000, help="UTF-8 page budget, 4096..32000 bytes")
-    p.add_argument("--spaces", nargs="+", required=True, metavar="SPACE", help="spaces to search (space or comma separated)")
     p.add_argument("--limit", "-n", type=positive_int, default=8)
+    p.add_argument("--mode", choices=("auto","hybrid","local"), default="auto", help="auto: vector search plus a Jev judge; hybrid: vector search only; local never sends queries externally")
+    p.add_argument("--revisions", choices=("current", "all"), default="current", help="all also searches past versions of live records (local only)")
     p.add_argument("--relation", type=nonempty(FIELD_LIMITS["relation"]), help="restrict to relation")
+    p.add_argument("--offset", type=nonneg_int, default=0)
+    p.add_argument("--budget", type=positive_int, default=budget, help="UTF-8 page budget, 4096..32000 bytes")
+
+
+def _search_args(ns, spaces):
+    args = dict(query=ns.query, spaces=spaces, limit=ns.limit, mode=ns.mode, revisions=ns.revisions,
+                offset=ns.offset, budget=ns.budget)
+    if ns.relation is not None:
+        args["relation"] = ns.relation
+    return args
+
+
+def _build_search(p):
+    add_search_options(p, budget=12000)
+    p.add_argument("--spaces", nargs="+", required=True, metavar="SPACE", help="spaces to search (space or comma separated)")
 
 
 def _build_space(p):
@@ -202,10 +216,15 @@ def _args_search(ns):
         spaces = space_list(ns.spaces)
     except argparse.ArgumentTypeError as exc:
         raise CliError(f"--spaces: {exc}", EXIT_USAGE) from None
-    args = dict(query=ns.query,spaces=spaces,limit=ns.limit,mode=ns.mode,offset=ns.offset,budget=ns.budget)
-    if ns.relation is not None:
-        args["relation"] = ns.relation
-    return args
+    return _search_args(ns, spaces)
+
+
+def _remember_space(ns, spaces):
+    """Records go to the primary space only; -s is accepted to confirm it, never to redirect."""
+    if ns.space is not None and ns.space != spaces[0]:
+        raise CliError(f"kg remember writes to the primary space {spaces[0]} only (got -s {ns.space}); "
+                       "use knowledge_remember for an explicit other space", EXIT_USAGE)
+    return spaces[0]
 
 
 COMMANDS: dict[str, tuple[str, str, Any, Any]] = {
@@ -242,10 +261,9 @@ def build_parser() -> argparse.ArgumentParser:
     audit.add_argument("--offset", type=nonneg_int, default=0)
     sub.add_parser("scope", help="show registered primary and related spaces without connecting")
     p = sub.add_parser("recall", help="search accessible mapped spaces (auto: local ranking, vector search and a Jev judge where allowed)")
-    p.add_argument("query", type=nonempty())
-    p.add_argument("--offset", type=nonneg_int, default=0)
-    p.add_argument("--budget", type=positive_int, default=4096)
+    add_search_options(p, budget=4096)
     p = sub.add_parser("remember", help="register verified evidence in the primary mapped space")
+    p.add_argument("--space", "-s", type=space_name, help="must be the primary space if given")
     add_fields(p, required=True)
     p.add_argument("--replaces", type=nonempty())
     p.add_argument("--revision", type=positive_int)
@@ -541,6 +559,8 @@ def main(argv: list[str] | None = None) -> int:
                 spaces = scope()
                 if ns.command == "remember":
                     safe_record(_pick(ns, *RECORD_FIELDS))
+                    if spaces:
+                        _remember_space(ns, spaces)
                 elif ns.command == "recall":
                     safe_record({"query": ns.query})
             except (OSError, ValueError) as exc:
@@ -560,7 +580,7 @@ def main(argv: list[str] | None = None) -> int:
                 selected = [s for s in spaces if s in available]
                 if not selected:
                     raise CliError("No accessible mapped spaces", EXIT_TOOL)
-                args = dict(query=ns.query, mode="auto", spaces=selected, offset=ns.offset, budget=ns.budget)
+                args = _search_args(ns, selected)
                 return dict(await call(client, "knowledge_search", args, tools), searched=selected)
 
             emit(asyncio.run(run_session(url, scoped)))

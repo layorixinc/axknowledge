@@ -61,6 +61,8 @@ class Metrics(unittest.TestCase):
         clipped = dict(full, fact="머리말 M0 do…", shortened=["fact"])
         self.assertFalse(delivered_evidence([clipped], item))
         self.assertFalse(delivered_evidence([doc(cid="other", fact=evidence)], item))
+        excerpted = dict(clipped, excerpt=dict(offset=900, text="… " + evidence + " …"))
+        self.assertTrue(delivered_evidence([excerpted], item))
 
 
 if __name__ == "__main__":

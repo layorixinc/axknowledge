@@ -26,6 +26,18 @@ ENDINGS = sorted(
     key=len,
     reverse=True,
 )
+def tokens(text, parts=True):
+    """Index tokens: words, Hangul bigrams of longer words, and a version's numbers."""
+    for word in words(text):
+        yield word
+        if VERSION.fullmatch(word):
+            # Documents also index a version's numbers; a query asks for the whole version.
+            if parts:
+                yield from word.split(".")
+        elif len(word) > 2 and "가" <= word[0] <= "힣":
+            yield from (word[i : i + 2] for i in range(len(word) - 1))
+
+
 # Request and question wording carries no topic; cause words become an intent instead.
 QUESTION = set(
     "뭐 뭐였지 뭐야 뭔가 무엇 어떤 어떻게 왜 알려줘 있나 인가 대한 관련 이유 원인 때문 "
@@ -119,6 +131,31 @@ def matched_words(query, present, groups):
 def word_coverage(query, present, groups):
     """Share of query words found literally or through an alias of their concept group."""
     return len(matched_words(query, present, groups)) / len(query)
+
+
+# 400 characters keep first pages near their old record count at the default budget (600: -13%).
+PASSAGE, PASSAGE_STEP, PREVIEW = 400, 150, 540  # PREVIEW matches paging.page's fact cap
+BOUNDARY = re.compile(r"[.!?。]\s|\n")
+
+
+def passage(fact, query, groups):
+    """WO-14: (start, end, coverage) of the window of `fact` holding the largest share of the asked
+    words (aliases included); the earliest wins a tie. The start moves back to a line or sentence
+    boundary within 100 characters."""
+    best = (0, min(len(fact), PASSAGE), -1.0)
+    for start in range(0, max(1, len(fact) - PASSAGE // 2), PASSAGE_STEP):
+        window = fact[start : start + PASSAGE]
+        coverage = word_coverage(query, set(tokens(window)), groups) if query else 0.0
+        if coverage > best[2]:
+            best = (start, start + len(window), coverage)
+            if coverage == 1.0:
+                break
+    start, end, coverage = best
+    if start:
+        cut = [m.end() for m in BOUNDARY.finditer(fact, max(0, start - 100), start)]
+        if cut:
+            start = cut[-1]
+    return start, end, coverage
 
 
 PUNCTUATION = re.compile(r"[·|,()\[\]{}<>:;'\"`*_#-]")  # "/" stays: path segments are not phrases

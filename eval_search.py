@@ -77,7 +77,9 @@ def delivered_evidence(shown, item):
             continue
         want = letters(g["evidence"])
         for d in shown:
-            if gold_hit(d, {"gold": [g]}) and want in letters(d["fact"]):
+            # WO-14: the evidence may arrive in the excerpt rather than the start of the body.
+            text = d["fact"] + " " + (d.get("excerpt") or {}).get("text", "")
+            if gold_hit(d, {"gold": [g]}) and want in letters(text):
                 return True
     return False
 

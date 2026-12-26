@@ -2,7 +2,7 @@ import json
 import unittest
 from paging import page, read_part
 from hybrid import fuse
-from graph import tokens
+from retrieval import tokens
 from retrieval import (
     asks_cause, expand, has, identifiers, matched_words, phrase_hits, query_words, shorten, word_coverage, words,
 )
@@ -130,6 +130,30 @@ class SearchTests(unittest.TestCase):
 
         self.assertEqual(redact("see http://localhost:PORT/mcp now"), "see <url> now")
         self.assertEqual(redact("http://127.0.0.1:8742/"), "<url:127.0.0.1:8742>")
+
+    def test_p1_passage_finds_the_paragraph_that_holds_the_question(self):
+        # WO-14: the window where the asked words gather, starting at a sentence boundary.
+        from retrieval import passage
+
+        filler = "렌더 조건과 폴더 구조를 정리했다. " * 160
+        section = "## 시각 평가 상위 5개\n완성 렌더를 비교해 T1이 1위다. "
+        fact = filler + section + filler
+        start, end, coverage = passage(fact, ["시각", "평가", "상위", "5"], {})
+        self.assertEqual(coverage, 1.0)
+        self.assertLessEqual(start, fact.index("## 시각"))
+        self.assertGreaterEqual(end, fact.index("T1이"))
+        self.assertIn(fact[start - 1], " .\n")
+        # Words spread over distant sections never share one window.
+        spread = "시각 자료. " + filler + "평가 메모. " + filler + "상위 폴더 5곳."
+        self.assertLess(passage(spread, ["시각", "평가", "상위", "5"], {})[2], 1.0)
+
+    def test_p2_page_keeps_the_excerpt_and_shortens_the_preview(self):
+        row = dict(id="x", subject="s", relation="r", target="t", source="src", fact="가" * 3000,
+                   excerpt=dict(offset=2400, text="근거 문장"))
+        out = page([row], 0, 12000)["result"][0]
+        self.assertEqual(out["excerpt"], dict(offset=2400, text="근거 문장"))
+        self.assertEqual(len(out["fact"]), 201)
+        self.assertEqual(out["fact_chars"], 3000)
 
     def test_fusion(self):
         self.assertEqual(fuse(["a", "b"], ["c", "b"])[:3], ["b", "a", "c"])
