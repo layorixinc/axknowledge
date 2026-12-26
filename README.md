@@ -2,6 +2,18 @@
 
 FalkorDB 기반 프로젝트 지식 서비스, MCP/CLI와 React 그래프 관리 화면의 독립 개발본. 구조·운영 경계·다음 과제는 [HANDOFF.md](HANDOFF.md), 에이전트 작업 규칙은 [AGENTS.md](AGENTS.md).
 
+## 다른 PC에서 사용하기
+
+사내 LAN(`192.168.219.0/24`)의 PC에서 연결하는 방법은 **[client/mcp.md](client/mcp.md)** 에 있다(서버의 `http://192.168.219.105:8742/mcp.md`와 같은 내용).
+
+| 방법 | 요약 |
+|---|---|
+| MCP만 연결 (설치 없음) | OMP `mcp.json`에 `"ax": {"type": "http", "url": "http://192.168.219.105:8742/mcp"}` 추가 |
+| 실행 파일 하나로 설치 (Windows·macOS·Linux, Python 불필요) | [Releases](https://github.com/layorixinc/axknowledge/releases/latest)에서 OS별 `axk` 파일과 `SHA256SUMS`를 받아 해시 확인 후 `axk install` (저장소 권한: `--storage-token-file`) |
+| Python 설치본 | `client/install.py` (Python 3.11+) |
+
+설치 후 `axk doctor`로 확인한다. 업데이트는 `axk self-update`, 제거는 `axk uninstall`. 실행 파일은 서명이 없어 첫 실행 때 SmartScreen·Gatekeeper 경고가 뜬다(처리 방법은 안내 문서 4번).
+
 ## Storage MCP
 
 [Storage 개발·API·운영·복구 안내](storage/README.md)와 `storage/legacy/` 공동 호스트 참조본을 포함한다. 루트 가상환경을 공유하되 데이터와 인증은 분리한다. 다음 명령은 **각각 독립**이다.
