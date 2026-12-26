@@ -1,6 +1,6 @@
 # WO-13 원문 확인 우선 규칙과 실제 인수 시험
 
-상태: (a) 운영 반영 완료 · (b) 재시험 완료 — 인수 기준 미달 · (c) 실제 인수 시험 완료 — 신규 프로젝트 통과, 기존 프로젝트 A 단계 미등록으로 미달
+상태: (a) 운영 반영 · (b) 재시험 — 인수 기준 미달(WO-14 후속) · (c) 실제 인수 시험 — 두 프로젝트 통과, 기본 설정 자동 인수인계 인수 (2026-12-26)
 
 근거: [GameStudio 최종 권고](GameStudio-final-recommendation-20261226.md), 사용자 결정 2026-12-26.
 - WO-12 전체 반영은 유지한다. 최종 권고 4절은 다음 개선의 판단 기준으로만 쓴다.
@@ -113,3 +113,17 @@ B1c 문항별 결과:
 - 실패 단계는 저장 판단이다. 사용자가 "결정해줘"라고 요청해 내린 결정을 에이전트가 잠정안으로 보고 기록하지 않았다. 반대로 B 세션 두 곳이 "추천이라서 기록하지 않음"으로 판단한 것은 정책과 맞다. 다음 수정 후보는 스킬에 이 경계를 한 문장으로 넣는 것이다. "요청받아 내린 결정은 조건과 함께 Decision으로 기록하고, 사용자 선택을 기다리는 추천은 기록하지 않는다."
 - `kg remember`는 `-s` 옵션이 없다(기본 공간에만 쓴다). 에이전트가 다른 명령과 같은 형식으로 `-s`를 붙여 한 번 실패했다. CLI가 `-s`를 기본 공간 확인용으로 받거나, 스킬 예시에 이 점을 적으면 된다.
 - 부수 효과: 템플릿 훅이 `sandbox/production/session-logs/session-cost.md`를 갱신했다(세션의 의도된 작업이 아님). 시험용 `projects/kg-handoff-trial` 폴더와 `project:kg-handoff-trial` 공간(기록 1건)은 남아 있다. 정리할지는 사용자가 정한다.
+
+## 6. 결정 기록 규칙 추가와 sandbox 재시험 (사용자 승인 2026-12-26)
+
+- **스킬 추가 문장:** "A decision the user asked you to make is a decision: record it with its conditions and the cases that would reopen it, even when it may change later. A recommendation that still waits for the user's choice is not recorded."
+- **운영 반영:** 사전 점검에서 차이 없음. 롤백 사본 `rollback-wo13-skill2-20261226T150607.tar.gz`.
+- **재시험:** sandbox에서 같은 과제, 같은 조건으로 새 세션 A2와 B2를 실행했다.
+
+| 단계 | 결과 |
+|---|---|
+| A2 기록 | **통과.** 16px 결정을 `Decision`(`09f139b8`, r1, 작성자 `omp`)으로 기록했다. 다시 검토할 조건도 함께 적었다. 감사 기록 `write` 1건. 이번에도 첫 시도는 `kg remember -s`로 실패하고 다시 시도해 성공했다 |
+| B2 인계 | **통과.** `09f139b8` r1을 찾아 인용했고, 16px·40×22.5 타일을 근거로 방 그리드와 카메라 경계를 제안했다. 결정을 바꾸는 대안은 확인을 받은 뒤에만 반영하겠다고 구분했다 |
+| 비용·시간 | A2 0.46 USD·81초, B2 0.23 USD·73초 |
+
+**인수 판정:** 신규(`kg-handoff-trial`)와 기존(`sandbox`) 두 프로젝트 모두 권고 5절의 단계를 통과했다. 기본 설정의 자동 인수인계를 인수한다. 남은 마찰은 `kg remember -s` 옵션이 없어 매번 한 번 실패하는 것이다(작은 수정 후보).
