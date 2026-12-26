@@ -1,6 +1,6 @@
 """WO-09 B trial: read-only Knowledge MCP proxy for one isolated OMP session (stdio).
 
-Forwards the four read tools to the Knowledge server at KB_URL, forces local search, keeps the
+Forwards the four read tools to the Knowledge server at KB_URL, searches in KB_MODE (default local), keeps the
 question's spaces (KB_SPACES, comma-separated), refuses calls beyond the per-question limits and
 appends one JSON line per call to KB_LOG. No write tool exists here.
 
@@ -73,11 +73,13 @@ def record(name, args, **extra):
 @server.tool()
 async def knowledge_search(query: str, spaces: list[str], limit: int = 8, offset: int = 0,
                            relation: str | None = None) -> dict:
-    """Search knowledge records (local ranking). Results carry score (compare only within one
-    search), matched/unmatched query words, segment and alternates. Limit 3 searches per question."""
+    """Search knowledge records. Results carry score (compare only within one search),
+    matched/unmatched query words, space_role, excerpt, segment and alternates. Limit 3 searches per
+    question."""
     for s in spaces:
         check_space(s)
-    args = dict(query=query, spaces=spaces, limit=limit, offset=offset, mode="local")
+    args = dict(query=query, spaces=spaces, limit=limit, offset=offset,
+                mode=os.environ.get("KB_MODE", "local"))
     if relation:
         args["relation"] = relation
     return await forward("knowledge_search", args)

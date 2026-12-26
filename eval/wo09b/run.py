@@ -77,6 +77,7 @@ def session(item, args):
             "command": str(ROOT / ".venv" / "bin" / "python"),
             "args": [str(HERE / "proxy.py")],
             "env": {"KB_URL": args.url, "KB_SPACES": ",".join(item["spaces"]), "KB_LOG": str(log),
+                    "KB_MODE": args.mode,
                     "KG_AGENT": "wo09b-trial"},
         }}}))
         command = [
@@ -147,6 +148,8 @@ def main():
     p.add_argument("--thinking", default="low")
     p.add_argument("--skill", type=Path, default=HERE / "SKILL.md", help="skill file injected into every session")
     p.add_argument("--repeat", type=int, default=1, help="independent sessions per question")
+    p.add_argument("--mode", choices=["local", "hybrid", "auto"], default="local",
+                   help="search mode the proxy sends (auto/hybrid call the paid embedding/judge APIs)")
     a = p.parse_args()
     path, name = a.set.split(":")
     items = json.loads(Path(path).read_text())[name]
