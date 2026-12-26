@@ -1,0 +1,8 @@
+# axk client (WO-25). Pinned to the versions the server is tested with; pip resolves the rest.
+mcp==2.2.0
+mcp-types==2.2.0
+httpx2==2.18.2
+httpcore2==2.18.2
+anyio==4.16.0
+pydantic==2.14.4
+pydantic_core==2.50.5

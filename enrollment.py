@@ -102,6 +102,7 @@ def versions(info, cli, skill):
     from version import file_digest
     if info is None:
         return dict(server=None, advice=['Server has no server_info tool: it predates WO-17; update the server.'])
+    from axk import VERSION
     cli_current = file_digest(cli) == info['cli']
     skill_current = file_digest(skill) == info['skill'] if skill.exists() and info.get('skill') else None
     advice = []
@@ -111,7 +112,34 @@ def versions(info, cli, skill):
         advice.append('The installed knowledge skill differs from the server copy: update the skill.')
     advice.append(f"MCP sessions should list {info['tools']['count']} tools (schema {info['tools']['schema']}); "
                   'reconnect the ax MCP server if yours differ.')
-    return dict(server=info, cli_current=cli_current, skill_current=skill_current, advice=advice)
+    # WO-24: the server announces the current client release and the oldest one it still supports.
+    release, update = info.get('release'), None
+    if release:
+        def key(v):
+            return tuple(int(x) for x in v.split('.'))
+        if key(VERSION) < key(release['min_version']):
+            update = 'required'
+        elif key(VERSION) < key(release['version']):
+            update = 'available'
+        if update:
+            advice.append(f"axk {VERSION} is older than the release {release['version']} ({update}): "
+                          f"python3 install.py install --tag {release['tag']} (see /mcp.md)")
+    return dict(server=info, client=VERSION, update=update, cli_current=cli_current,
+                skill_current=skill_current, advice=advice)
+
+
+def storage_check(url, axk):
+    """WO-25: whether this PC has a usable storage token, checked with a value-free request."""
+    path = axk.token_file()
+    if not path.exists():
+        return dict(token_file=str(path), configured=False)
+    try:
+        token = axk.load_storage_token(path)
+        asyncio.run(axk.run_session(url, lambda c: axk.call(c, 'storage_exists', {'path': 'global/axk-doctor/probe'}),
+                                    token))
+        return dict(token_file=str(path), configured=True, access='ok')
+    except axk.CliError as exc:
+        return dict(token_file=str(path), configured=True, access=exc.extra.get('code') or str(exc))
 
 
 def run(ns, url, axk):
@@ -131,11 +159,10 @@ def run(ns, url, axk):
         return rules
     if cmd == 'doctor':
         spaces = resolve(root, rules)
-        if not spaces:
-            raise ValueError('No active mapping. Check axk projects and axk sync')
-        owner = next(p for p in (root, *root.parents) if str(p) in rules)
-        if (owner / '.omp/knowledge.json').exists() and read_descriptor(owner)['searchSpaces'] != spaces:
-            raise ValueError('Local mapping differs from project metadata')
+        if spaces:
+            owner = next(p for p in (root, *root.parents) if str(p) in rules)
+            if (owner / '.omp/knowledge.json').exists() and read_descriptor(owner)['searchSpaces'] != spaces:
+                raise ValueError('Local mapping differs from project metadata')
         async def check(client):
             tools = await axk.list_all_tools(client)
             available = (await axk.call(client, 'space_list', {}, tools))['result']
@@ -143,10 +170,16 @@ def run(ns, url, axk):
             info = await axk.call(client, 'server_info', {}, tools) if 'server_info' in names else None
             return available, info
         available, info = asyncio.run(axk.run_session(url, check))
+        report = versions(info, Path(axk.__file__), Path.home() / '.omp/agent/skills/axknowledge/SKILL.md')
+        report['storage'] = dict(storage_check(url, axk), server=(info or {}).get('storage'))
+        if not spaces:
+            # WO-25: a fresh PC still gets the server, version and storage report.
+            report['advice'].insert(0, 'No project mapping here: run axk init or axk attach in a project folder.')
+            return dict(status='unmapped', primary=None, **report)
         if spaces[0] not in available:
             raise ValueError('Primary space unavailable or access denied')
         return dict(status='connected', primary=spaces[0], unavailable=[s for s in spaces if s not in available],
-                    **versions(info, Path(axk.__file__), Path.home() / '.omp/agent/skills/axknowledge/SKILL.md'))
+                    **report)
     pending = {p: v for p, v in rules.items() if isinstance(v, dict)}
     if cmd != 'sync' or ns.current:
         pending = {p: v for p, v in pending.items() if Path(p) in (root, *root.parents)}

@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import hashlib
 import json
 import os
 import subprocess
@@ -393,6 +394,51 @@ async def discovery():
         assert (await client.post(web + "/mcp.md", headers={"Host": authority})).status_code == 403
 
 
+def cli_storage_and_doctor():
+    # WO-25 L1: the standalone CLI with a private token file; secrets go to a new private file.
+    import tempfile
+
+    axk = [sys.executable, str(Path(__file__).parent / "axk.py")]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        env = dict(os.environ, KG_URL=URL, HOME=str(tmp), KG_STORAGE_TOKEN_FILE=str(tmp / "token"))
+
+        def run(*args, stdin=None, ok=True):
+            p = subprocess.run([*axk, *args], input=stdin, env=env, capture_output=True, cwd=tmp, timeout=60)
+            assert (p.returncode == 0) == ok, (args, p.stdout, p.stderr)
+            return json.loads(p.stdout or p.stderr)
+
+        doctor = run("doctor")  # no token file yet, no project mapping
+        assert doctor["status"] == "unmapped" and doctor["storage"]["configured"] is False, doctor
+        assert doctor["update"] is None and doctor["server"]["release"]["version"] == doctor["client"], doctor
+        (tmp / "token").write_text(token("general"))
+        (tmp / "token").chmod(0o600)
+        assert run("doctor")["storage"]["access"] == "ok"
+        run("storage", "put", "projects/cli/metrics/r1", "--kind", "json", stdin='{"점수": 3}'.encode())
+        assert run("storage", "get", "projects/cli/metrics/r1")["value"] == {"점수": 3}
+        refused = run("storage", "get", "global/secret/A", "--reveal-secret", "--output", str(tmp / "k"), ok=False)
+        assert refused["code"] == "FORBIDDEN" and not (tmp / "k").exists(), refused
+        (tmp / "token").write_text(token("admin"))
+        got = run("storage", "get", "global/secret/A", "--reveal-secret", "--output", str(tmp / "k"))
+        assert "value" not in got and (tmp / "k").read_text() == "synthetic-secret"
+        assert (tmp / "k").stat().st_mode & 0o777 == 0o600
+        (tmp / "token").write_text("x" * 64)
+        assert run("storage", "exists", "global/notes/a", ok=False)["error"].startswith("HTTP 401")
+
+
+async def client_release():
+    # WO-24 L3 (dev): the server serves exactly the release files and announces the version.
+    web = URL.removesuffix("/mcp")
+    host = {"Host": web.removeprefix("http://")}
+    async with httpx.AsyncClient(trust_env=False) as client:
+        manifest = (await client.get(web + "/client/manifest.json", headers=host)).json()
+        for name, meta in manifest["files"].items():
+            r = await client.get(web + "/client/" + name, headers=host)
+            assert r.status_code == 200 and hashlib.sha256(r.content).hexdigest() == meta["sha256"], name
+        for bad in ("../server.py", "dist", "manifest.json/x", "%2e%2e/server.py"):
+            assert (await client.get(web + "/client/" + bad, headers=host)).status_code in (403, 404), bad
+
+
 async def main():
     async with httpx.AsyncClient(trust_env=False) as client:
         assert (
@@ -406,6 +452,8 @@ async def main():
     await exercise(storage_general, Authorization="Bearer " + token("general"))
     await storage_http()
     await discovery()
+    cli_storage_and_doctor()
+    await client_release()
     await exercise(errors)
     await exercise(bulk)
     print(

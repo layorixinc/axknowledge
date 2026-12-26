@@ -1,0 +1,39 @@
+{
+ "contents": {
+  "axk.py": "7e3f001371e84ecff523048d4c2438eb914727c29cf1fe8660038ac0f3d3565f",
+  "axknowledge-policy.ts": "35fa9d674de3ec9b25e8bdaaff45d461089759a674c1d9a882be3a13bb545d7c",
+  "client/requirements-client.txt": "3dcf76518b8dbd2e10e5a495fc31a026be14e9f9794099d72bc3230d807deb77",
+  "enrollment.py": "c214b3a674dc51fab7b156c9210293d145342bfd0cfbe13d64e711c752d9075f",
+  "errors.py": "0bc33efc4fd603dd1d7b02a3f626f20dc7155b59f213cb7389236d993677ee1b",
+  "skills/axknowledge/SKILL.md": "3ee5a64f5b551d353d222ba9ff949faf87b9af60c7d34a9bf2854745f72b1933",
+  "version.py": "34e67355a84b926af292b3fe38f047a7eaad9b2a6d5bbc7f35d49a59ee8a422a",
+  "workflow.py": "0c783d87d47603cb5318d110452fd8cb1417abbd601f7bb7969c47c94dc4021a"
+ },
+ "files": {
+  "CHANGELOG.md": {
+   "sha256": "3f6f07cb8b628f4554850135c2b088f05c8e5cf92bc68a8dc0877cf1e01ad77f",
+   "size": 618
+  },
+  "SKILL.md": {
+   "sha256": "3ee5a64f5b551d353d222ba9ff949faf87b9af60c7d34a9bf2854745f72b1933",
+   "size": 12040
+  },
+  "axk-client.zip": {
+   "sha256": "e61fd8c86f804d1255276a694b7f1882292fbba8594b1cfe9f591cf449148b37",
+   "size": 23143
+  },
+  "install.py": {
+   "sha256": "dc4ba1d07e217dd1d13d52f1a06978c026e36091d5763eb5918bd450e508d0bf",
+   "size": 13439
+  }
+ },
+ "min_version": "0.1.0",
+ "name": "axk-client",
+ "os": [
+  "linux"
+ ],
+ "python": ">=3.10",
+ "repository": "https://github.com/layorixinc/axknowledge",
+ "tag": "v0.1.0",
+ "version": "0.1.0"
+}

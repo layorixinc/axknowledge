@@ -294,10 +294,32 @@ async def server_info() -> dict[str, object]:
         tools=dict(count=len(tools), schema=schema_digest(tools)),
         search=dict(default_mode=DEFAULT_MODE, external="all" if everything else sorted(external)),
         storage={g: g in TOKENS for g in ("admin", "general")},
+        release=RELEASE,
     )
 
 
 register_storage(tool, storage, grade.get)
+
+
+def load_client():
+    """WO-24: the client release folder (built by release.py), checked against its manifest. A missing
+    or inconsistent folder serves nothing rather than unverified files."""
+    import release
+
+    folder = Path(os.getenv("KG_CLIENT_DIST", CODE / "client/dist"))
+    try:
+        files = release.verify(folder)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"client release not served: {exc}", flush=True)
+        return {}, None
+    m = json.loads(files["manifest.json"])
+    return files, dict(version=m["version"], min_version=m["min_version"], tag=m["tag"],
+                       manifest="/client/manifest.json", install="/mcp.md")
+
+
+CLIENT, RELEASE = load_client()
+CLIENT_TYPES = {".json": "application/json", ".zip": "application/zip", ".py": "text/x-python; charset=utf-8",
+                ".md": "text/markdown; charset=utf-8"}
 
 
 # WO-23: usage texts an MCP-only client can read; loaded once, served to anonymous callers too.
@@ -450,6 +472,12 @@ async def guarded(scope, receive, send):
             return await deny(scope, receive, send)
         if path == "/" or path.startswith("/assets/"):
             return await static(scope, receive, send)
+        if path.startswith("/client/") and scope["method"] == "GET":
+            name = path.removeprefix("/client/")
+            if name not in CLIENT:
+                return await Response(status_code=404)(scope, receive, send)
+            return await Response(CLIENT[name], media_type=CLIENT_TYPES[Path(name).suffix],
+                                  headers={"X-Content-Type-Options": "nosniff"})(scope, receive, send)
         if path == "/mcp.md" and scope["method"] == "GET":
             return await Response(GUIDE["ax://installation"], media_type="text/markdown; charset=utf-8",
                                   headers={"X-Content-Type-Options": "nosniff"})(scope, receive, send)

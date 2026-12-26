@@ -77,6 +77,13 @@ def sandbox(home, command, lan=None):
         for path in tokens.values():
             path.touch(mode=0o600)
             path.write_text(secrets.token_hex(32))
+        # WO-24: serve a client release built from this tree (untagged, for local checks).
+        import release
+        from axk import VERSION
+
+        dist = Path(os.environ["KG_HOME"]) / "client-dist"
+        release.build(ROOT, dist, release.manifest(ROOT, VERSION))
+        os.environ["KG_CLIENT_DIST"] = str(dist)
         proc = subprocess.Popen([sys.executable, "-B", "server.py"])
         try:
             for _ in range(150):
@@ -109,6 +116,8 @@ def sandbox(home, command, lan=None):
                     "test_search",
                 "test_storage",
                 "test_discovery",
+                "test_release",
+                "test_install",
                     "test_search_rank",
         "test_search_norm",
                     "test_relations",

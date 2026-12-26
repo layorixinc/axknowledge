@@ -8,6 +8,56 @@ import axk
 from version import digest, file_digest, schema_digest
 
 
+class StorageCli(unittest.TestCase):
+    """WO-25 C1/C2: values come from a file or stdin, secrets need an explicit reveal into a file."""
+
+    def call(self, *argv, stdin=None):
+        return axk._storage_call(axk.build_parser().parse_args(["storage", *argv]), stdin)
+
+    def test_c1_values_from_file_or_stdin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp, "v.bin")
+            f.write_bytes(b"\x00\xff")
+            tool, args, _ = self.call("put", "global/blob/b", "--file", str(f), "--kind", "binary")
+            self.assertEqual((tool, args), ("storage_put", dict(path="global/blob/b", value="AP8=", kind="binary",
+                                                               overwrite=False)))
+        tool, args, _ = self.call("put", "projects/x/m/r1", "--kind", "json", "--overwrite", stdin=b'{"fps": 60}')
+        self.assertEqual(args["value"], {"fps": 60})
+        self.assertEqual(self.call("put", "global/n/t", stdin="한글".encode())[1]["value"], "한글")
+        with self.assertRaises(axk.CliError):
+            self.call("put", "global/n/t", stdin=None)  # no value given at all
+        self.assertEqual(self.call("list", "--prefix", "projects/x", "--limit", "5")[1],
+                         dict(prefix="projects/x", after="", limit=5))
+        self.assertEqual(self.call("move", "global/a/b", "global/a/c")[1],
+                         dict(source="global/a/b", destination="global/a/c", overwrite=False))
+
+    def test_c1_secret_values_need_reveal_and_an_output_file(self):
+        with self.assertRaisesRegex(axk.CliError, "reveal-secret"):
+            self.call("get", "global/secret/K")
+        with self.assertRaisesRegex(axk.CliError, "--output"):
+            self.call("get", "projects/x/secret/K", "--reveal-secret")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp, "k")
+            tool, args, output = self.call("get", "global/secret/K", "--reveal-secret", "--output", str(out))
+            self.assertEqual((tool, args, output), ("storage_get", dict(path="global/secret/K", reveal_secret=True), out))
+            out.write_text("x")
+            with self.assertRaisesRegex(axk.CliError, "exists"):
+                self.call("get", "global/secret/K", "--reveal-secret", "--output", str(out))
+        self.assertEqual(self.call("get", "global/n/t")[1], dict(path="global/n/t", reveal_secret=False))
+
+    def test_c2_token_file_must_be_private(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp, "storage-token")
+            token.write_text("a" * 64 + "\n")
+            token.chmod(0o644)
+            with self.assertRaisesRegex(axk.CliError, "chmod 600"):
+                axk.load_storage_token(token)
+            token.chmod(0o600)
+            self.assertEqual(axk.load_storage_token(token), "a" * 64)
+            with self.assertRaisesRegex(axk.CliError, "token file"):
+                axk.load_storage_token(Path(tmp, "missing"))
+
+
 class Options(unittest.TestCase):
     def parse(self, *argv):
         return axk.build_parser().parse_args(argv)
@@ -79,6 +129,22 @@ class Doctor(unittest.TestCase):
             self.assertTrue(any("skill" in a for a in out["advice"]))
             self.assertIsNone(versions(info, cli, Path(tmp, "missing"))["skill_current"])
             self.assertIsNone(versions(None, cli, skill)["server"])
+
+    def test_d5_doctor_reports_the_release(self):
+        from enrollment import versions
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cli, skill = Path(tmp, "axk.py"), Path(tmp, "SKILL.md")
+            cli.write_text("cli")
+            info = dict(cli=file_digest(cli), skill=None, tools=dict(count=27, schema="abc"),
+                        release=dict(version="0.10.0", min_version="0.2.0", tag="v0.10.0"))
+            out = versions(info, cli, skill)
+            self.assertEqual((out["client"], out["update"]), (axk.VERSION, "required"))
+            self.assertTrue(any("install.py install --tag v0.10.0" in a for a in out["advice"]))
+            info["release"] = dict(version="0.10.0", min_version=axk.VERSION, tag="v0.10.0")
+            self.assertEqual(versions(info, cli, skill)["update"], "available")
+            info["release"] = dict(version=axk.VERSION, min_version=axk.VERSION, tag="v" + axk.VERSION)
+            self.assertIsNone(versions(info, cli, skill)["update"])
 
 
 if __name__ == "__main__":

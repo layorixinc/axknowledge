@@ -50,8 +50,27 @@ OMP 기준. 전역은 `~/.omp/agent/mcp.json`, 프로젝트는 `<프로젝트>/.
 3. `space_list`로 접근 가능한 공간을 보고, 사용자와 이 작업 폴더가 쓸 공간을 정한다.
 4. 사용법은 MCP 연결 시 받는 초기 지침과 `ax://skill`, 호출 예시는 `ax://examples`.
 
-## 4. 전체 설치 (준비 중)
-`axk` CLI, 로컬 스킬, 프로젝트 자동 연결 정책은 설치 묶음을 준비하고 있다(WO-24~26). 지금은 MCP만 연결한다.
+## 4. 전체 설치 (axk CLI, 스킬, OMP 정책 확장) — Linux, Python 3.10 이상
+MCP 연결에 더해 `axk` 명령(검색·등록·`axk storage`·`axk doctor`), 로컬 스킬 `skill://axknowledge`, 프로젝트 폴더에서 지식 범위를 알려 주는 OMP 확장을 설치한다. Windows·macOS는 아직 지원하지 않으므로 1번(MCP만 연결)을 쓴다.
+
+신뢰 기준은 GitHub 공개 저장소의 **태그**다. 설치기와 릴리스 명세(manifest)는 GitHub에서 HTTPS로 받고, 큰 파일은 이 서버에서 받아 manifest의 SHA-256과 대조한다. `curl | sh`처럼 받은 내용을 바로 실행하지 않는다.
+
+1. 현재 릴리스 태그를 확인한다: MCP `server_info`의 `release.tag` 또는 `http://192.168.219.105:8742/client/manifest.json`의 `tag`.
+2. 설치기를 GitHub 태그에서 받아 **내용을 읽어 본 뒤** 실행한다(`<태그>` 예: `v0.1.0`).
+
+```bash
+curl -fsSLo /tmp/axk-install.py https://raw.githubusercontent.com/layorixinc/axknowledge/<태그>/client/install.py
+less /tmp/axk-install.py
+python3 /tmp/axk-install.py install --tag <태그>                      # 변경 계획을 보여 주고 승인을 묻는다
+python3 /tmp/axk-install.py install --tag <태그> --storage-token-file <관리자에게 받은 파일>   # 저장소 권한 포함
+```
+
+- 설치 위치: `~/.local/share/axk-client/`(릴리스별 폴더와 가상환경), 실행기 `~/.local/bin/axk`, 스킬·확장 링크 `~/.omp/agent/skills/axknowledge`, `~/.omp/agent/extensions/axknowledge-policy.ts`, MCP 항목 `ax`(설정 파일은 먼저 백업).
+- 같은 이름의 기존 MCP 항목·스킬·실행기가 설치기 것이 아니면 아무것도 바꾸지 않고 멈춘다.
+- MCP 항목만 넣으려면 `--mode mcp`.
+- 확인: `axk doctor`(서버·CLI·스킬·도구 수·릴리스·저장소 접근을 보고). 프로젝트 연결은 그 폴더에서 `axk init --profile development` 또는 `axk attach`.
+- 업데이트: 새 태그로 같은 명령을 다시 실행한다. 새 버전 점검이 실패하면 이전 버전이 그대로 남는다. `axk doctor`가 업데이트 필요 여부를 알려 준다.
 
 ## 5. 제거
-설정 파일에서 `ax` 항목만 지우고 MCP를 다시 불러온다. 토큰 파일 `~/.config/ax/storage-token`은 필요 없으면 지운다. 서버의 지식·객체는 그대로 남는다.
+- 전체 설치: `python3 /tmp/axk-install.py uninstall`(설치기가 만든 것만 지운다. 프로젝트 매핑·다른 설정·서버 데이터는 남는다. 토큰 파일까지 지우려면 `--remove-token`).
+- MCP만 직접 연결한 경우: 설정 파일에서 `ax` 항목만 지우고 MCP를 다시 불러온다. 토큰 파일 `~/.config/ax/storage-token`은 필요 없으면 지운다.

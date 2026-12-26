@@ -1,4 +1,4 @@
-#!/home/lordkeios/PROJECTS/axknowledge-service/.venv/bin/python
+#!/usr/bin/env python3
 """axk: command-line client for the axknowledge MCP server (Streamable HTTP).
 
 Exit codes: 0 success, 1 tool/server error, 2 usage error, 3 configuration/connection error.
@@ -7,14 +7,18 @@ Exit codes: 0 success, 1 tool/server error, 2 usage error, 3 configuration/conne
 from __future__ import annotations
 
 import argparse
+import base64
 import socket
 import asyncio
 import json
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
 DEFAULT_URL = "http://192.168.219.105:8742/mcp"
+VERSION = "0.1.0"  # client release (WO-24); the server reports its release in server_info
+DEFAULT_TOKEN_FILE = "~/.config/ax/storage-token"
 
 FIELD_LIMITS = {"subject": 512, "relation": 100, "target": 512, "fact": 12000, "source": 2000}
 RECORD_FIELDS = tuple(FIELD_LIMITS)
@@ -244,14 +248,110 @@ COMMANDS: dict[str, tuple[str, str, Any, Any]] = {
 }
 
 
+# ---------------------------------------------------------------------------
+# WO-25: storage commands. Values come from a file or stdin, never from arguments; a secret value is
+# only written to a new private file.
+
+def token_file() -> Path:
+    return Path(os.path.expanduser(os.environ.get("KG_STORAGE_TOKEN_FILE") or DEFAULT_TOKEN_FILE))
+
+
+def load_storage_token(path: Path) -> str:
+    try:
+        mode = path.stat().st_mode
+        value = path.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise CliError(f"cannot read storage token file {path}: {exc.strerror or exc}", EXIT_USAGE) from None
+    if mode & 0o077:
+        raise CliError(f"storage token file {path} is readable by others; run: chmod 600 {path}", EXIT_USAGE)
+    if len(value) < 32:
+        raise CliError(f"storage token file {path} does not hold a token", EXIT_USAGE)
+    return value
+
+
+def _secret(path: str) -> bool:
+    parts = path.split("/")
+    start = 1 if parts[0] == "global" else 2
+    return parts[start:start + 1] == ["secret"]
+
+
+def _build_storage(p: argparse.ArgumentParser) -> None:
+    ops = p.add_subparsers(dest="op", required=True, metavar="OP")
+    put = ops.add_parser("put", help="store a value read from --file or stdin")
+    put.add_argument("path")
+    put.add_argument("--file", type=Path, help="read the value from this file (default: stdin)")
+    put.add_argument("--kind", choices=["text", "json", "binary"], default="text")
+    put.add_argument("--overwrite", action="store_true")
+    get = ops.add_parser("get", help="read a value (secret/ needs --reveal-secret and --output)")
+    get.add_argument("path")
+    get.add_argument("--reveal-secret", action="store_true")
+    get.add_argument("--output", type=Path, help="write the value into this new file (mode 600)")
+    for name in ("info", "exists", "delete"):
+        ops.add_parser(name, help=f"storage_{name}").add_argument("path")
+    ls = ops.add_parser("list", help="list paths without values")
+    ls.add_argument("--prefix", default="")
+    ls.add_argument("--after", default="")
+    ls.add_argument("--limit", type=positive_int, default=100)
+    for name in ("copy", "move"):
+        op = ops.add_parser(name, help=f"storage_{name} within the same secrecy class")
+        op.add_argument("source")
+        op.add_argument("destination")
+        op.add_argument("--overwrite", action="store_true")
+
+
+def _storage_call(ns: argparse.Namespace, stdin: bytes | None):
+    """(tool, arguments, output file or None) for `axk storage OP`."""
+    op = ns.op
+    if op == "put":
+        raw = ns.file.read_bytes() if ns.file else stdin
+        if raw is None:
+            raise CliError("give the value with --file or on stdin", EXIT_USAGE)
+        if ns.kind == "binary":
+            value: Any = base64.b64encode(raw).decode()
+        else:
+            try:
+                text = raw.decode("utf-8")
+                value = json.loads(text) if ns.kind == "json" else text
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise CliError(f"value is not valid {ns.kind}: {exc}", EXIT_USAGE) from None
+        return "storage_put", dict(path=ns.path, value=value, kind=ns.kind, overwrite=ns.overwrite), None
+    if op == "get":
+        if _secret(ns.path):
+            if not ns.reveal_secret:
+                raise CliError("secret paths need --reveal-secret and --output FILE", EXIT_USAGE)
+            if not ns.output:
+                raise CliError("a secret value is only written to a file: add --output FILE", EXIT_USAGE)
+        if ns.output and ns.output.exists():
+            raise CliError(f"{ns.output} exists; choose a new file", EXIT_USAGE)
+        return "storage_get", dict(path=ns.path, reveal_secret=ns.reveal_secret), ns.output
+    if op == "list":
+        return "storage_list", dict(prefix=ns.prefix, after=ns.after, limit=ns.limit), None
+    if op in ("copy", "move"):
+        return f"storage_{op}", dict(source=ns.source, destination=ns.destination, overwrite=ns.overwrite), None
+    return f"storage_{op}", dict(path=ns.path), None
+
+
+def _write_output(path: Path, meta: dict) -> dict:
+    """Write a got value into a new private file and return the metadata without the value."""
+    value = meta.pop("value")
+    data = (base64.b64decode(value) if meta.get("kind") == "binary"
+            else (json.dumps(value, ensure_ascii=False) if meta.get("kind") == "json" else value).encode())
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    return dict(meta, output=str(path))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="axk",
         description="Knowledge-service MCP client. Any other server tool can be run as "
         "'axk TOOL_NAME --param value' (options derived from its input schema).",
-        epilog=f"Environment: KG_URL (default {DEFAULT_URL}), KG_TIMEOUT seconds (default 60). "
-        "No credentials: the server admits LAN clients (KG-42).",
+        epilog=f"Environment: KG_URL (default {DEFAULT_URL}), KG_TIMEOUT seconds (default 60), "
+        f"KG_STORAGE_TOKEN_FILE (default {DEFAULT_TOKEN_FILE}, mode 600; only 'axk storage' and "
+        "'axk doctor' send it). Knowledge commands need no credentials on the LAN.",
     )
+    parser.add_argument("--version", action="version", version=f"axk {VERSION}")
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     for name, (tool, help_text, builder, _) in COMMANDS.items():
         builder(sub.add_parser(name, help=f"{help_text} [{tool}]", description=f"{help_text} (tool {tool})"))
@@ -272,6 +372,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("call", help="call any tool with JSON arguments from stdin (or --json)")
     p.add_argument("tool", help="tool name, e.g. knowledge_read")
     p.add_argument("--json", dest="json_args", help="JSON object of arguments instead of stdin")
+    _build_storage(sub.add_parser("storage", help="small files, values and settings by path (needs a storage token)"))
     p = sub.add_parser("tools", help="list server tools with input schemas")
     p.add_argument("--names", action="store_true", help="only print tool names")
     return parser
@@ -386,7 +487,7 @@ def _describe(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
 
 
-async def run_session(url: str, action) -> Any:
+async def run_session(url: str, action, token: str | None = None) -> Any:
     import httpx2
     from mcp import Client, MCPError
     from mcp.client.streamable_http import streamable_http_client
@@ -396,11 +497,13 @@ async def run_session(url: str, action) -> Any:
         timeout_s = float(os.environ.get("KG_TIMEOUT") or 60)
     except ValueError:
         raise CliError("KG_TIMEOUT must be a number of seconds", EXIT_CONNECT) from None
-    http = create_mcp_http_client(
-        headers={"X-KG-Client": os.getenv("KG_CLIENT", socket.gethostname()[:64]),
-                 "X-KG-Agent": os.getenv("KG_AGENT", "axk-cli")},
-        timeout=httpx2.Timeout(timeout_s, connect=min(timeout_s, 10.0)),
-    )
+    headers = {"X-KG-Client": os.getenv("KG_CLIENT", socket.gethostname()[:64]),
+               "X-KG-Agent": os.getenv("KG_AGENT", "axk-cli")}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    http = create_mcp_http_client(headers=headers, timeout=httpx2.Timeout(timeout_s, connect=min(timeout_s, 10.0)))
+    # A token goes to the configured URL only, never to wherever a redirect points.
+    http.follow_redirects = False
     # The transport turns HTTP failures into generic JSON-RPC errors; remember the status for reporting.
     http_status: list[int] = []
 
@@ -425,6 +528,8 @@ async def run_session(url: str, action) -> Any:
         for leaf in leaves:
             if isinstance(leaf, (CliError, SystemExit, KeyboardInterrupt)):
                 raise leaf from None
+        if http_status and http_status[-1] == 401:
+            raise CliError(f"HTTP 401 from {url}: the storage token was refused (check {token_file()})", EXIT_CONNECT) from None
         if http_status and http_status[-1] == 403:
             raise CliError(f"HTTP 403 from {url}: client outside the server's LAN or sent an Origin header", EXIT_CONNECT) from None
         for leaf in leaves:
@@ -536,7 +641,8 @@ def main(argv: list[str] | None = None) -> int:
     url = os.environ.get("KG_URL") or DEFAULT_URL
     parser = build_parser()
     import enrollment
-    known = set(COMMANDS) | set(enrollment.COMMANDS) | {"call", "tools", "scope", "recall", "remember", "audit"}
+    known = set(COMMANDS) | set(enrollment.COMMANDS) | {"call", "tools", "scope", "recall", "remember", "audit",
+                                                        "storage"}
 
     try:
         if argv and not argv[0].startswith("-") and argv[0] not in known:
@@ -584,6 +690,13 @@ def main(argv: list[str] | None = None) -> int:
                 return dict(await call(client, "knowledge_search", args, tools), searched=selected)
 
             emit(asyncio.run(run_session(url, scoped)))
+            return 0
+        if ns.command == "storage":
+            reads_stdin = ns.op == "put" and not ns.file and sys.stdin is not None and not sys.stdin.isatty()
+            tool, arguments, output = _storage_call(ns, sys.stdin.buffer.read() if reads_stdin else None)
+            token = load_storage_token(token_file())
+            result = asyncio.run(run_session(url, lambda c: call(c, tool, arguments), token))
+            emit(_write_output(output, result) if output else result)
             return 0
         if ns.command == "tools":
             tools = asyncio.run(run_session(url, list_all_tools))
