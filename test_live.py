@@ -394,6 +394,54 @@ async def discovery():
         assert (await client.post(web + "/mcp.md", headers={"Host": authority})).status_code == 403
 
 
+def rust_parity():
+    # WO-29 L1: Python axk and the single-file axk give the same output and exit code on this server.
+    import tempfile
+
+    rust = os.environ.get("AXK_RUST_BIN")
+    assert rust and Path(rust).is_file(), "dev.py verify builds the Rust axk before this test"
+    py = [sys.executable, str(Path(__file__).parent / "axk.py")]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        tf = tmp / "token"
+        tf.write_text(token("general"))
+        tf.chmod(0o600)
+        env = dict(os.environ, KG_URL=URL, HOME=str(tmp), USERPROFILE=str(tmp), KG_STORAGE_TOKEN_FILE=str(tf),
+                   KG_CLIENT="parity", KG_AGENT="parity")
+
+        def both(*args, stdin=None, code=0):
+            out = []
+            for cli in (py, [rust]):
+                p = subprocess.run([*cli, *args], input=stdin, env=env, capture_output=True, cwd=tmp, timeout=60)
+                value = json.loads(p.stdout or p.stderr)
+                if isinstance(value, dict):
+                    value.pop("cached", None)  # the second identical search is served from the search cache
+                out.append((p.returncode, value))
+            assert out[0] == out[1], (args, out)
+            assert out[0][0] == code, (args, out[0])
+            return out[0][1]
+
+        fields = ["--subject", "패리티 기록", "--relation", "검증", "--target", "WO-29", "--fact", "Python과 Rust 출력 비교", "--source", "test:wo29"]
+        rid = both("write", "-s", "gamestudio", *fields)["id"]
+        both("space-list")
+        both("read", "-s", "gamestudio", "--id", rid)
+        both("knowledge_read", "--space", "gamestudio", "--id", rid, "--length", "5")
+        both("call", "knowledge_history", "--json", json.dumps({"space": "gamestudio", "id": rid}))
+        both("neighbors", "-s", "gamestudio", "--id", rid)
+        both("search", "패리티 기록", "--spaces", "gamestudio", "--mode", "local", "-n", "3")
+        both("search", "Rust 출력", "--spaces", "gamestudio,personal", "--mode", "local", "--revisions", "all")
+        both("tools", "--names")
+        assert both("update", "-s", "gamestudio", "--id", rid, "--revision", "0", "--fact", "x", code=1)["code"] == "REVISION_CONFLICT"
+        both("no_such_tool", code=2)
+        both("read", "-s", "gamestudio", "--id", "00000000-0000-5000-8000-000000000000", code=1)
+        subprocess.run([*py, "storage", "put", "projects/parity/n/a"], input="한글".encode(), env=env, check=True, capture_output=True)
+        for args in (["get", "projects/parity/n/a"], ["info", "projects/parity/n/a"], ["exists", "projects/parity/n/b"],
+                     ["list", "--prefix", "projects/parity/"]):
+            both("storage", *args)
+        both("storage", "get", "global/secret/X", code=2)
+        both("storage", "get", "global/secret/X", "--reveal-secret", "--output", str(tmp / "s"), code=1)
+
+
 def cli_storage_and_doctor():
     # WO-25 L1: the standalone CLI with a private token file; secrets go to a new private file.
     import tempfile
@@ -453,6 +501,7 @@ async def main():
     await storage_http()
     await discovery()
     cli_storage_and_doctor()
+    rust_parity()
     await client_release()
     await exercise(errors)
     await exercise(bulk)

@@ -1,0 +1,78 @@
+# WO-29: on a v* tag, build the single-file axk for Linux (x86_64, static musl), macOS (universal)
+# and Windows (x86_64, static CRT), test each natively, and publish them with SHA256SUMS as a
+# GitHub Release. `axk self-update` checks a download against that SHA256SUMS.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: axk-linux-x86_64
+          - os: macos-15-intel
+            asset: axk-macos-universal
+          - os: windows-latest
+            asset: axk-windows-x86_64.exe
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked
+      - name: build (Linux, static musl)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          CC_x86_64_unknown_linux_musl=musl-gcc cargo build --locked --release --target x86_64-unknown-linux-musl
+          cp target/x86_64-unknown-linux-musl/release/axk ../${{ matrix.asset }}
+      - name: build (macOS, universal)
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          cargo build --locked --release --target x86_64-apple-darwin
+          cargo build --locked --release --target aarch64-apple-darwin
+          lipo -create -output ../${{ matrix.asset }} target/x86_64-apple-darwin/release/axk target/aarch64-apple-darwin/release/axk
+      - name: build (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          cargo build --locked --release
+          cp target/release/axk.exe ../${{ matrix.asset }}
+      - name: check the built file
+        working-directory: .
+        run: |
+          chmod +x ${{ matrix.asset }} || true
+          test "$(./${{ matrix.asset }} --version)" = "axk ${GITHUB_REF_NAME#v}" || [ "${{ github.event_name }}" = workflow_dispatch ]
+          ./${{ matrix.asset }} --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: |
+          cd dist && sha256sum axk-* > SHA256SUMS && cat SHA256SUMS
+          cd .. && gh release create "$GITHUB_REF_NAME" dist/* --title "axk $GITHUB_REF_NAME" \
+            --notes "Single-file axk client. Install: download the file for your OS, then run it with 'install' (see client/mcp.md). Not code-signed: Windows SmartScreen and macOS Gatekeeper ask once. SHA256SUMS lists every file."
+        env:
+          GH_TOKEN: ${{ github.token }}

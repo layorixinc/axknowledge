@@ -4,6 +4,13 @@ Install, update and removal: see `/mcp.md` on the server or `client/install.py -
 Recovery: an update that fails its check leaves the previous version active; to go back by hand,
 run `install.py install --tag <older tag>` (the older release is kept until uninstall).
 
+## 0.3.0 (2026-12-27)
+- Single-file `axk` (Rust, WO-29) for Windows, macOS (universal) and Linux (static), published as a
+  GitHub Release with SHA256SUMS. No Python needed: `axk install`, `axk uninstall`, `axk self-update`.
+  Same commands, JSON output and exit codes as the Python client, checked side by side on a server.
+- The OMP policy extension prefers `axk.exe` on Windows.
+- Releases carry one version for both clients (`release.py` checks `rust/Cargo.toml`).
+
 ## 0.2.0 (2026-12-26)
 - Windows and macOS: the installer, `axk` and the OMP policy extension run on Linux, macOS and
   Windows (tested in CI on all three with Python 3.11 and 3.13). Windows gets an `axk.cmd` launcher;

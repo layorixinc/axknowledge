@@ -27,6 +27,9 @@ def sandbox(home, command, lan=None):
 
     # The database container always stays on loopback; only the web/MCP server may face the LAN.
     bind = str(lan.ip) if lan else HOST
+    # The Rust toolchain stays where it is installed while HOME points at the sandbox.
+    os.environ.setdefault("CARGO_HOME", str(Path.home() / ".cargo"))
+    os.environ.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
     # The original test_live.py resolves Path.home(), unlike test_concurrency.py.
     os.environ.update(
         HOME=str(home),
@@ -103,6 +106,11 @@ def sandbox(home, command, lan=None):
                     raise RuntimeError("Sandbox stopped unexpectedly")
             else:
                 run("npm", "--prefix", "web", "run", "unit")
+                # WO-29: the single-file axk; test_live compares it with Python axk on this server.
+                cargo = ["cargo", "--quiet", "--locked", "--manifest-path", str(ROOT / "rust/Cargo.toml")]
+                run(*cargo[:1], "test", *cargo[1:])
+                run(*cargo[:1], "build", "--release", *cargo[1:])
+                os.environ["AXK_RUST_BIN"] = str(ROOT / "rust/target/release" / ("axk.exe" if os.name == "nt" else "axk"))
                 for script in ["test_live.py", "test_concurrency.py", "test_studio.py", "test_acceptance.py"]:
                     run(sys.executable, script)
                 run(

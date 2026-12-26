@@ -1,6 +1,7 @@
 """WO-24 client release (pure): .venv/bin/python -m unittest test_release"""
 
 import json
+import re
 import shutil
 import tempfile
 import unittest
@@ -29,6 +30,16 @@ class Release(unittest.TestCase):
         self.assertEqual(release.verify(self.tmp / "dist")["manifest.json"], (self.tmp / "dist/manifest.json").read_bytes())
         self.assertEqual(set(m["contents"]), set(release.CLIENT_FILES))
         self.assertEqual((m["version"], m["tag"], m["os"]), (axk.VERSION, "v" + axk.VERSION, ["linux", "macos", "windows"]))
+
+    def test_r3_one_release_number_for_both_clients(self):
+        # WO-29: a tag releases the Python zip and the single-file axk together.
+        cargo = re.search(r'^version = "([^"]+)"', (ROOT / "rust/Cargo.toml").read_text(), re.M)[1]
+        self.assertEqual(cargo, axk.VERSION)
+        tree = self.tmp / "tree"
+        shutil.copytree(ROOT, tree, ignore=shutil.ignore_patterns(".git", ".venv", "node_modules", "target", "web", "eval", "evidence", "fixtures"))
+        (tree / "rust/Cargo.toml").write_text((tree / "rust/Cargo.toml").read_text().replace(f'version = "{cargo}"', 'version = "9.9.9"', 1))
+        with self.assertRaisesRegex(ValueError, "Cargo.toml"):
+            release.manifest(tree, axk.VERSION)
 
     def test_r1_build_refuses_a_tree_that_differs_from_the_committed_manifest(self):
         m = release.manifest(ROOT, axk.VERSION, "v" + axk.VERSION)

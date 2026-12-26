@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -10,11 +11,15 @@ export default function knowledgePolicy(pi: any) {
     if (event.reason === 'revive') return;
     let scope;
     try {
-      // Windows runs the installer's axk.cmd launcher, which needs a shell; quote the path for spaces.
+      // Windows: the single-file axk.exe runs directly; the Python installer's axk.cmd launcher
+      // needs a shell, with the path quoted for spaces.
+      const bin = join(homedir(), '.local', 'bin');
       const windows = process.platform === 'win32';
-      const launcher = join(homedir(), '.local', 'bin', windows ? 'axk.cmd' : 'axk');
-      const axk = windows ? `"${launcher}"` : launcher;
-      const options = { cwd: ctx.cwd, timeout: windows ? 4000 : 2000, shell: windows };
+      const exe = join(bin, 'axk.exe');
+      const shell = windows && !existsSync(exe);
+      const launcher = !windows ? join(bin, 'axk') : shell ? join(bin, 'axk.cmd') : exe;
+      const axk = shell ? `"${launcher}"` : launcher;
+      const options = { cwd: ctx.cwd, timeout: windows ? 4000 : 2000, shell };
       const { stdout } = await run(axk, ['scope'], options).catch(async () => {
         const retry = await run(axk, ['sync', '--current'], {
           ...options, timeout: windows ? 6000 : 4000, env: { ...process.env, KG_TIMEOUT: '2' },

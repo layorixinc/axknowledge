@@ -48,6 +48,9 @@ def manifest(root, version, tag=None, min_version=None):
     found = re.search(r'^VERSION = "([^"]+)"', (root / "axk.py").read_text(), re.M)
     if not found or found[1] != version:
         raise ValueError(f"axk.py VERSION is {found and found[1]}, not {version}; update it first")
+    cargo = re.search(r'^version = "([^"]+)"', (root / "rust/Cargo.toml").read_text(), re.M)
+    if not cargo or cargo[1] != version:
+        raise ValueError(f"rust/Cargo.toml version is {cargo and cargo[1]}, not {version}; update it first (WO-29)")
     files = {ZIP: zip_bytes(root), **{name: (root / rel).read_bytes() for name, rel in SIDE_FILES.items()}}
     return dict(
         name="axk-client",

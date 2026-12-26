@@ -33,6 +33,8 @@ def make_release(base, version, tamper=None):
         shutil.copy2(ROOT / rel, tree / rel)
     axk = tree / "axk.py"
     axk.write_text(re.sub(r'^VERSION = "[^"]+"', f'VERSION = "{version}"', axk.read_text(), flags=re.M))
+    (tree / "rust").mkdir(exist_ok=True)
+    (tree / "rust/Cargo.toml").write_text(f'[package]\nname = "axk"\nversion = "{version}"\n')
     if tamper:
         tamper(tree)
     m = release.manifest(tree, version, "v" + version)

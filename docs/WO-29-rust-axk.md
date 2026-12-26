@@ -5,16 +5,16 @@
 
 ## 1. 기획
 ### 목표
-Python이나 가상환경 없이 실행 파일 하나(`axk`, Windows `axk.exe`)로 axknowledge 클라이언트를 쓴다. 받은 파일을 한 번 실행(`axk install`)하면 실행기·스킬·OMP 정책 확장·MCP 설정·저장소 토큰이 준비되고, 이후 `axk update`로 갱신한다.
+Python이나 가상환경 없이 실행 파일 하나(`axk`, Windows `axk.exe`)로 axknowledge 클라이언트를 쓴다. 받은 파일을 한 번 실행(`axk install`)하면 실행기·스킬·OMP 정책 확장·MCP 설정·저장소 토큰이 준비되고, 이후 `axk self-update`로 갱신한다.
 
 ### 사용자 시나리오
 1. Windows 사용자가 GitHub Release 페이지에서 `axk-windows-x86_64.exe`를 받아 `.\axk-windows-x86_64.exe install --storage-token-file given-token`을 실행한다. 계획을 보고 승인하면 설치되고, OMP를 다시 시작하면 `ax` MCP와 저장소가 동작한다.
 2. macOS·Linux 사용자도 같은 절차(`chmod +x` 후 실행).
-3. `axk doctor`가 새 릴리스를 알리면 `axk update`로 GitHub Release에서 받아 해시를 대조하고 교체한다.
+3. `axk doctor`가 새 릴리스를 알리면 `axk self-update`로 GitHub Release에서 받아 해시를 대조하고 교체한다.
 
 ### 범위
 - Python `axk`와 같은 명령·옵션·JSON 출력·종료 코드(0/1/2/3): write, read, update, delete, search, link, unlink, neighbors, history, metrics, restore, space-create, space-list, audit, scope, recall, remember, init, attach, detach, projects, doctor, sync, call, tools, storage(put/get/info/exists/list/copy/move/delete), 스키마로 만드는 임의 도구 명령.
-- 새 명령: `install`, `uninstall`, `update`.
+- 새 명령: `install`, `uninstall`, `self-update`(`update`는 Python과 같이 `knowledge_update`).
 - 릴리스: 태그 push 시 CI가 Linux(x86_64, 정적 musl), macOS(universal), Windows(x86_64) 실행 파일과 `SHA256SUMS`를 GitHub Release에 올린다.
 
 ### 비범위
@@ -60,7 +60,7 @@ Python이나 가상환경 없이 실행 파일 하나(`axk`, Windows `axk.exe`)�
 | 상태 | `~/.local/share/axk/installed.json`(버전, 소유 파일의 SHA-256, MCP 항목, 토큰 경로) |
 | 보호 | 계획 표시 후 승인(또는 `--yes`), `mcp.json` 백업, 다른 `ax` 항목·설치기 것이 아닌 파일이면 중지, Python 클라이언트가 설치돼 있으면 중지(먼저 `install.py uninstall`) |
 - uninstall: 소유 항목만 제거(실행 중인 자신은 `self-replace`로 삭제), `ax` 항목은 기록과 같을 때만, Windows 환경 변수, `--remove-token`일 때 토큰 파일.
-- update: 서버 `server_info.release.tag`(또는 `--tag`)의 GitHub Release에서 이 OS 파일과 `SHA256SUMS`를 HTTPS로 받아 대조 → 자신을 교체 → 새 실행 파일로 `install --yes` 재실행(스킬·확장 갱신). 실패하면 기존 실행 파일 유지.
+- self-update: 서버 `server_info.release.tag`(또는 `--tag`)의 GitHub Release에서 이 OS 파일과 `SHA256SUMS`를 HTTPS로 받아 대조 → 자신을 교체 → 새 실행 파일로 `install --yes` 재실행(스킬·확장 갱신). 실패하면 기존 실행 파일 유지.
 - 정책 확장: Windows에서 `axk.exe`가 있으면 셸 없이 실행, 없으면 Python 설치본의 `axk.cmd`.
 
 ### 3.4 신뢰

@@ -29,3 +29,19 @@ jobs:
         env:
           AXK_REAL_VENV: "1"
       - run: node client/check-policy.mjs axknowledge-policy.ts
+  rust:
+    # WO-29: the single-file axk on each OS, including the OMP policy extension starting the real binary.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked --manifest-path rust/Cargo.toml
+      - run: cargo build --locked --release --manifest-path rust/Cargo.toml
+      - run: node client/check-policy.mjs axknowledge-policy.ts rust/target/release/axk${{ runner.os == 'Windows' && '.exe' || '' }}
