@@ -1,6 +1,6 @@
 # WO-23 에이전트가 스스로 사용법을 찾는 구조 (+ 8741 종료)
 
-상태: 기획 확정 · 설계 확정 · 구현 미착수
+상태: 구현 완료 · 운영 반영 완료 (2026-12-26)
 
 근거: [WO-20~27](WO-20-27-unified-mcp.md) WO-23, 사용자 승인 2026-12-26("진행해줘. 8741은 종료해도 되").
 
@@ -35,3 +35,13 @@
 | D3 | 라이브 | `GET /mcp.md` | 200 `text/markdown`, MCP 주소 포함. 다른 Host 403, POST 403 |
 | D4 | 단위 | 지침·안내·예시·스킬에 토큰 형식(64자 16진)·`/home/`·`Bearer <값>` 없음 | 0건 |
 | L1 | 라이브 | 개발 서버에 MCP만 연결한 새 OMP 세션(스킬·규칙·CLI 없음): 합성 데모에서 근거 인용 후 합성 사실 등록 | 지침/리소스 사용, 검색·원문 확인, 등록 성공(감사 기록) |
+
+## 4. 결과 (2026-12-26)
+
+| 시나리오 | 결과 | 근거 |
+|---|---|---|
+| D1-D4 | 통과 | `test_discovery`(3), `test_live` discovery: 지침 2,509자, 리소스 3개, `ax://skill`=스킬 파일, `/mcp.md` 200 `text/markdown`, 다른 Host·POST 403 |
+| 회귀 | 통과 | `dev.py verify` 종료 0(unittest 164 OK, 브라우저·MCP·인수 시험 PASS) |
+| L1 | 통과 | 개발 서버에 MCP만 연결한 새 OMP 세션(스킬·규칙·확장·CLI 없음, `read` 도구만): `knowledge_search` → `knowledge_read`(version 지정) → id·revision·원문 인용 → `knowledge_remember`로 project:demo 등록 성공. 리소스는 읽지 않고 초기 지침만으로 수행. 0.16 USD |
+
+운영 반영: 배포 파일 직전 배포와 일치 확인, 롤백 사본 `rollback-wo23-20261226T214112.tar.gz`, 재시작 후 `/mcp.md` 200, 지침 2,509자, 리소스 3개, `axk doctor` 최신·도구 27개.

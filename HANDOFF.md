@@ -14,7 +14,7 @@
 
 - [storage/README.md](storage/README.md)에 8개 도구 명세·제약·로컬 실행·운영 연결·복구 절차를 정리했다. `storage/storage_mcp.py`에 운영과 동일한 구현, `storage/legacy/`에 실제 공동 호스트·구형 검색 의존 코드·systemd 참조·버전 자료와 기존 운영 테스트가 있다. 새 실행기와 테스트는 `storage/sandbox.py`, `storage/check_storage.py`다.
 - 최초 57개 파일 기준과 별도로 `storage/upstream.sha256`을 관리한다. 원본 경로, 전역 설정, 실제 인증키, 운영 DB와 LAN 서비스는 이전하지 않았다. Storage 변경은 개발본에서 먼저 수행하고 운영 전환은 승인 후 별도 진행한다.
-- 8741의 `/storage`와 구형 `/mcp`는 같은 `gamestudio-graphiti.service`를 쓰지만 토큰이 다르다. `provider.py`가 Storage를 사용하고 Knowledge 웹 UI는 Storage 관리 화면이 아니다. 과거 환경 파일 등록은 일회성이다. 정기 Knowledge 백업에는 Storage가 없다.
+- (이전) 8741의 `/storage`와 구형 `/mcp`는 `gamestudio-graphiti.service`가 제공했고 2026-12-26 중지했다. Storage는 이제 8742 `ax`가 같은 키로 제공하고, `provider.py`는 서버 안에서 외부 검색 키를 읽는다. 정기 Knowledge 백업에는 Storage가 없다.
 
 ## 구현 지도
 

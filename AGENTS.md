@@ -3,7 +3,7 @@
 ## Storage MCP
 - Storage 변경 전 `storage/README.md`를 읽는다. 코어는 `storage/storage_mcp.py`, 실행은 루트에서 `.venv/bin/python -m storage.sandbox serve`, 변경 후 검증은 `.venv/bin/python -m storage.sandbox verify`. Knowledge의 `dev.py verify`만으로 Storage 검증을 대신할 수 없다.
 - `storage/legacy/`는 운영 경로를 포함하는 참조 전용이다. 원본 검사도 실제 운영 쓰기를 하므로 실행하지 않는다. 개발 검증은 임시 루프백 DB·가짜 값으로만 한다. 인증키·운영 `.env`·덤프를 복제하거나 노출하지 않는다. `secret`은 암호화나 접근권 분리가 아니다.
-- 운영 8741 포트는 구형 검색과 Storage가 공유한다. 8742 Knowledge 서버나 운영 systemd를 재시작해 개발 코드를 시험하지 않는다. Knowledge 백업은 Storage를 보호하지 않는다.
+- 운영 Storage는 2026-12-26부터 8742 `ax` MCP(`storage_*`, 토큰 등급별)로 제공한다. 8741 `gamestudio-graphiti.service`는 중지·비활성화했다(파일은 보존, `storage-admin-token`이 그 안의 토큰 파일을 가리킨다). 8742 서버나 운영 systemd를 재시작해 개발 코드를 시험하지 않는다. Knowledge 백업은 Storage를 보호하지 않는다(Storage는 `DUMP` 백업 절차, WO-20·21 문서).
 
 ## Knowledge
 

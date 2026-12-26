@@ -63,7 +63,7 @@ info = await session.call_tool('storage_info', {'path': args['path']})
 ## 운영 · 연동
 
 - 사용자 systemd `gamestudio-graphiti.service` → `~/.local/share/gamestudio-graphiti/upstream/mcp_server/.venv/bin/python -B lan.py`. `192.168.219.0/24`만 허용, 프록시 헤더 비신뢰, HTTP 평문. LAN 밖에 노출하지 않는다. `/storage`만 `storage-token`, 같은 포트 `/mcp`는 별도 `token`으로 구형 `search_research`를 제공한다. 둘은 32바이트 이상, 서로 다른 값이어야 한다. Storage만 수정해도 공동 호스트 재시작은 구형 검색에 영향을 준다.
-- `http://192.168.219.105:8741/storage`와 현재 Knowledge `http://192.168.219.105:8742/mcp`는 서로 다른 서비스다. `../provider.py`의 `credential()`은 Storage 전용 토큰으로 `global/secret/OPENROUTER_API_KEY`를 명시적 공개 조회한다. 과거 `~/PROJECTS/.env`의 등록은 일회성이며 파일 변경과 자동 동기화되지 않는다. 기존 키 재등록·교체는 별도 관리자 승인 후에만 한다. 키 회전 후에는 이미 생성된 Provider 클라이언트의 재생성도 고려한다.
+- 2026-12-26부터 운영 Storage는 `http://192.168.219.105:8742/mcp`(`ax` 서버의 `storage_*`, 일반/관리자 토큰)로 제공하고 8741 서비스는 중지했다. 서버는 외부 검색 키를 내부에서 읽으며, 독립 스크립트용 `../provider.py` `credential()`은 관리자 토큰으로 8742를 호출한다.
 - 상태 확인은 `systemctl --user is-active gamestudio-graphiti.service` 및 인증 없는 `/storage` 요청의 401로 시작한다. 403이면 LAN/Origin, 401이면 토큰 종류, 연결 실패면 서비스와 Redis 상태를 구분한다. 운영에서 기능 확인이 필요하면 `tools/list`까지만 우선 사용한다. 사용자 허락 없이 실제 키를 읽거나 원본 테스트를 돌리지 않는다.
 
 ## 백업·복구 원칙
