@@ -24,10 +24,10 @@ LOG = Path(os.environ["KB_LOG"])
 # Per question, first search included (GameStudio review R4).
 LIMITS = {"search": 3, "read": 8, "relation": 2}
 KIND = {
-    "search": "search",
-    "read": "read",
-    "neighbors": "relation",
-    "suggest_links": "relation",
+    "knowledge_search": "search",
+    "knowledge_read": "read",
+    "knowledge_neighbors": "relation",
+    "knowledge_suggest_links": "relation",
 }
 used = dict.fromkeys(LIMITS, 0)
 server = MCPServer("kb")
@@ -71,7 +71,7 @@ def record(name, args, **extra):
 
 
 @server.tool()
-async def search(query: str, spaces: list[str], limit: int = 8, offset: int = 0,
+async def knowledge_search(query: str, spaces: list[str], limit: int = 8, offset: int = 0,
                            relation: str | None = None) -> dict:
     """Search knowledge records. Results carry score (compare only within one search),
     matched/unmatched query words, space_role, excerpt, segment and alternates. Limit 3 searches per
@@ -82,33 +82,33 @@ async def search(query: str, spaces: list[str], limit: int = 8, offset: int = 0,
                 mode=os.environ.get("KB_MODE", "local"))
     if relation:
         args["relation"] = relation
-    return await forward("search", args)
+    return await forward("knowledge_search", args)
 
 
 @server.tool()
-async def read(space: str, id: str, offset: int = 0, length: int = 3000,
+async def knowledge_read(space: str, id: str, offset: int = 0, length: int = 3000,
                          version: int | None = None) -> dict:
     """Read one record by id (segment.previous/next continue a chunked document). Limit 8 reads."""
     check_space(space)
     args = dict(space=space, id=id, offset=offset, length=length)
     if version is not None:
         args["version"] = version
-    return await forward("read", args)
+    return await forward("knowledge_read", args)
 
 
 @server.tool()
-async def neighbors(space: str, id: str) -> dict:
+async def knowledge_neighbors(space: str, id: str) -> dict:
     """Direct links of a record and records sharing an entity (sharing is not a relation).
     Counts toward 2 relation calls per question."""
     check_space(space)
-    return await forward("neighbors", dict(space=space, id=id))
+    return await forward("knowledge_neighbors", dict(space=space, id=id))
 
 
 @server.tool()
-async def suggest_links(space: str, id: str, limit: int = 10) -> dict:
+async def knowledge_suggest_links(space: str, id: str, limit: int = 10) -> dict:
     """Read-only relation candidates with evidence sentences. Counts toward 2 relation calls."""
     check_space(space)
-    return await forward("suggest_links", dict(space=space, id=id, limit=limit))
+    return await forward("knowledge_suggest_links", dict(space=space, id=id, limit=limit))
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ class SearchTests(unittest.TestCase):
             self.assertLessEqual(len(json.dumps(p, ensure_ascii=False).encode()), 4096)
             ids.extend(r["id"] for r in p["result"])
             self.assertTrue(p["truncated"])
-            self.assertIn("read", p["instruction"])
+            self.assertIn("knowledge_read", p["instruction"])
             offset = p["next_offset"]
         self.assertEqual(ids, [r["id"] for r in rows])
         offset = 0

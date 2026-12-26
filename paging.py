@@ -10,7 +10,7 @@ def read_part(row, offset, length):
         return row
     more = end if end < total else None
     hint = (
-        f"Call the read tool with the same space, id, version={row['revision']}, offset={end}."
+        f"Call knowledge_read with the same space, id, version={row['revision']}, offset={end}."
         if more
         else "End of this revision."
     )
@@ -70,11 +70,11 @@ def page(rows, offset, budget):
     hint = []
     if next_offset is not None:
         hint.append(
-            f"Repeat the search tool call with identical arguments except offset={end}; or narrow query/relation."
+            f"Repeat knowledge_search with identical arguments except offset={end}; or narrow query/relation."
         )
     if partial:
         hint.append(
-            "For shortened records call the read tool (space,id,version=revision,offset=0) and follow next_offset. Do not infer omitted text or update from a preview."
+            "For shortened records call knowledge_read(space,id,version=revision,offset=0) and follow next_offset. Do not infer omitted text or update from a preview."
         )
     return dict(
         result=out,

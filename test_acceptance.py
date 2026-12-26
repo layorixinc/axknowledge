@@ -57,48 +57,48 @@ async def knowledge(url):
         rec = dict(space=SPACE, subject="몸통 형태 보존 기준", relation="Decision", target="형태 우선",
                    fact=FACT, source="docs/spine.md:217")
         # 1. A registers a sourced conclusion; the same input again is not a second record.
-        first = await a("remember", **rec)
+        first = await a("knowledge_remember", **rec)
         assert first["status"] == "created" and first["revision"] == 1, first
-        again = await a("remember", **rec)
+        again = await a("knowledge_remember", **rec)
         assert again["status"] == "duplicate" and again["id"] == first["id"], again
         cid = first["id"]
 
     # 2. A new session B without the id finds it with a Korean question and reads it all.
     async with session(url, "session-b") as b:
-        found = await b("search", query="몸통이 찌그러진 이유가 뭐였지?", spaces=[SPACE], mode="local",
+        found = await b("knowledge_search", query="몸통이 찌그러진 이유가 뭐였지?", spaces=[SPACE], mode="local",
                         raw=True)
         assert [d["id"] for d in found["result"]][:1] == [cid], found
-        full = await b("read", space=SPACE, id=cid)
+        full = await b("knowledge_read", space=SPACE, id=cid)
         assert (full["fact"], full["source"], full["revision"]) == (FACT, "docs/spine.md:217", 1)
 
     # 3. A supersedes with the latest revision; B sees it; a stale writer conflicts and changes nothing.
     async with session(url, "session-a") as a:
-        changed = await a("remember", **rec | dict(fact=NEW_FACT), replaces=cid, revision=1)
+        changed = await a("knowledge_remember", **rec | dict(fact=NEW_FACT), replaces=cid, revision=1)
         assert changed["status"] == "replaced" and changed["revision"] == 2, changed
     async with session(url, "session-b") as b:
-        found = await b("search", query="몸통 형태 보존 기준", spaces=[SPACE], mode="local", raw=True)
+        found = await b("knowledge_search", query="몸통 형태 보존 기준", spaces=[SPACE], mode="local", raw=True)
         top = found["result"][0]
         assert (top["id"], top["revision"]) == (cid, 2), top
-        assert (await b("read", space=SPACE, id=cid))["fact"] == NEW_FACT
+        assert (await b("knowledge_read", space=SPACE, id=cid))["fact"] == NEW_FACT
     async with session(url, "session-c") as c:
-        e = await c("update", space=SPACE, id=cid, revision=1, fact="오래된 수정", fail=True)
+        e = await c("knowledge_update", space=SPACE, id=cid, revision=1, fact="오래된 수정", fail=True)
         assert e["code"] == "REVISION_CONFLICT", e
-        now = await c("read", space=SPACE, id=cid)
+        now = await c("knowledge_read", space=SPACE, id=cid)
         assert (now["revision"], now["fact"]) == (2, NEW_FACT), now
-        assert (await c("history", space=SPACE, id=cid))[0]["actor"]["agent"] == "session-a"
+        assert (await c("knowledge_history", space=SPACE, id=cid))[0]["actor"]["agent"] == "session-a"
     return cid
 
 
 async def after_restart(url, cid):
     """Step 4 on the same database after only the MCP server restarted."""
     async with session(url, "session-b") as b:
-        found = await b("search", query="몸통이 찌그러진 이유가 뭐였지?", spaces=[SPACE], mode="local",
+        found = await b("knowledge_search", query="몸통이 찌그러진 이유가 뭐였지?", spaces=[SPACE], mode="local",
                         raw=True)
         assert found["result"][0]["id"] == cid and found["result"][0]["revision"] == 2, found
-        history = await b("history", space=SPACE, id=cid)
+        history = await b("knowledge_history", space=SPACE, id=cid)
         assert [(h["revision"], h["operation"]) for h in history] == [(2, "update"), (1, "write")], history
     async with session(url, "session-a") as a:
-        restored = await a("restore", space=SPACE, id=cid, revision=2, version=1)
+        restored = await a("knowledge_restore", space=SPACE, id=cid, revision=2, version=1)
         assert (restored["revision"], restored["fact"]) == (3, FACT), restored
     # Access control left after KG-42: browser-borne requests (Origin) stay refused.
     async with httpx.AsyncClient(trust_env=False) as client:
@@ -143,7 +143,7 @@ async def storage_then_stop(knowledge_url):
                 await task
     # Storage is gone now; local search does not depend on it.
     async with session(knowledge_url, "session-b") as b:
-        found = await b("search", query="몸통 형태 보존 기준", spaces=[SPACE], mode="local", raw=True)
+        found = await b("knowledge_search", query="몸통 형태 보존 기준", spaces=[SPACE], mode="local", raw=True)
         assert found["result"] and found["mode"] == "local", found
 
 

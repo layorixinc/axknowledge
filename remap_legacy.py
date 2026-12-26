@@ -1,7 +1,7 @@
 """WO-03: give legacy multi-part section records (source "<path>:<line>") their order.
 
 Plans by default; --commit applies `source="<path>:<line> part=i/n"` through the MCP server's
-update (revision check, history, audit, index and vector sync). Reading uses the graph
+knowledge_update (revision check, history, audit, index and vector sync). Reading uses the graph
 read-only. Nothing defaults to production: --db-port and --url are required.
 """
 
@@ -79,7 +79,7 @@ async def commit(url, space, planned):
         tools = await axk.list_all_tools(client)
         done = 0
         for cid, revision, source in updates(planned):
-            await axk.call(client, "update",
+            await axk.call(client, "knowledge_update",
                           dict(space=space, id=cid, revision=revision, source=source), tools)
             done += 1
         return done

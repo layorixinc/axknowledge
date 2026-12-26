@@ -110,7 +110,7 @@ def versions(info, cli, skill):
     if skill_current is False:
         advice.append('The installed knowledge skill differs from the server copy: update the skill.')
     advice.append(f"MCP sessions should list {info['tools']['count']} tools (schema {info['tools']['schema']}); "
-                  'reconnect the axknowledge MCP server if yours differ.')
+                  'reconnect the ax MCP server if yours differ.')
     return dict(server=info, cli_current=cli_current, skill_current=skill_current, advice=advice)
 
 

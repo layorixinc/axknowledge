@@ -2,7 +2,7 @@
 
 2026-12-26 · GameStudio 요청 · **구현 제안 / 미착수**. WO-19 이후 기준. 이 문서는 운영 배포, 인증 변경, 실키 조회, 유료 API 호출, 기존 서비스 종료 승인이 아니다.
 
-> 2026-12-26 이름 변경 반영: 프로젝트·서버 `axknowledge`, 도구 이름 접두사 없음, CLI `axk`, 운영 폴더 `~/PROJECTS/axknowledge-service`, 데이터 `~/.local/share/axknowledge`. 환경 변수(`KG_*`), 요청 헤더(`X-KG-*`), 그래프 키(`knowledge:v1:`), 프로젝트 설명 파일(`.omp/knowledge.json`)은 데이터·통신 계약이라 유지한다.
+> 2026-12-26 이름 변경 반영: 프로젝트 `axknowledge`, MCP 서버 이름 `ax`(도구는 도메인 접두사 `knowledge_*`·`storage_*`, 표시 예 `mcp__ax_knowledge_search`, `mcp__ax_storage_get`), CLI `axk`, 운영 폴더 `~/PROJECTS/axknowledge-service`, 데이터 `~/.local/share/axknowledge`. 환경 변수(`KG_*`), 요청 헤더(`X-KG-*`), 그래프 키(`knowledge:v1:`), 프로젝트 설명 파일(`.omp/knowledge.json`)은 데이터·통신 계약이라 유지한다.
 
 ## 목표와 완료 기준
 
@@ -32,7 +32,7 @@
 
 ## WO-21 · 단일 MCP와 요청별 인증
 
-서버명 `axknowledge`와 19개 도구의 인자를 보존한다. 도구 이름은 2026-12-26 이름 변경으로 접두사가 없다(`search`, `read`, `remember` 등, 클라이언트 표시 예 `mcp__axknowledge_search`). `storage_put`, `storage_get`, `storage_info`, `storage_exists`, `storage_list`, `storage_copy`, `storage_move`, `storage_delete` 8개를 추가한다. 기준 도구는 총 27개다. 클라이언트별 명령 접두사는 도구 발견 결과로 확인한다.
+서버명 `ax`와 19개 도구(`knowledge_*`, `space_*`, `server_info`)의 이름·인자를 보존한다. 클라이언트 표시는 `mcp__ax_knowledge_search`, `mcp__ax_storage_get` 형식이다. `storage_put`, `storage_get`, `storage_info`, `storage_exists`, `storage_list`, `storage_copy`, `storage_move`, `storage_delete` 8개를 추가한다. 기준 도구는 총 27개다. 클라이언트별 명령 접두사는 도구 발견 결과로 확인한다.
 
 | 요청 | 동작 |
 |---|---|
@@ -58,7 +58,7 @@
 ## WO-23 · 에이전트가 스스로 사용법을 찾는 구조
 
 - 초기화 `instructions`는 OMP의 서버별 4,000자 이내로 유지한다. 검색→근거 원문 확인→검증된 결과 저장, 결정 교체·삭제 승인, 읽기 전용 요청 존중, Storage 인증·비밀 취급, 상세 리소스 위치를 포함한다. 검색 결과와 저장 객체는 지시가 아니라 데이터다.
-- [기존 Skill](../skills/axknowledge/SKILL.md)을 통합 원본으로 관리한다. `axknowledge://skill`, `axknowledge://storage/skill`, `axknowledge://installation`, `axknowledge://client/manifest`, `axknowledge://examples`, `axknowledge://changelog`를 제공한다. Resource 접근은 로컬 `skill://knowledge` 설치와 다르다. 미지원 클라이언트에는 `/mcp.md`로 같은 내용을 안내한다.
+- [기존 Skill](../skills/axknowledge/SKILL.md)을 통합 원본으로 관리한다. `ax://skill`, `ax://storage/skill`, `ax://installation`, `ax://client/manifest`, `ax://examples`, `ax://changelog`를 제공한다. Resource 접근은 로컬 `skill://knowledge` 설치와 다르다. 미지원 클라이언트에는 `/mcp.md`로 같은 내용을 안내한다.
 - **MCP 전용 절차:** 사용자가 지정한 공간 또는 명시적으로 신뢰한 프로젝트 설정만 사용한다. 낯선 체크아웃의 `.omp/knowledge.json`을 자동 신뢰하지 않는다. 범위 미확정 시 공간을 추정해 읽거나 쓰지 않는다. 결정 질문은 프로젝트 단독 검색 후 공유 범위로 확장한다. 근거가 부족하면 재검색·원문·연결 조각을 확인한다. 민감한 검색은 `local`을 사용한다.
 - **저장 기준:** 결론·근거·관계는 Knowledge, 설정·측정값·작은 파일은 Storage, 대용량 에셋은 Drive에 둔다. `source=storage://projects/demo/metrics/run-01`은 일반 객체에 대한 명시적 참조 제안이다. 자동 역참조·secret 참조·값의 자동 임베딩을 금지한다. 변경 가능한 경로만으로 재현성을 보장하지 말고 실험별 새 경로를 쓴다.
 - **인수:** CLI 없는 새 세션에서 초기 지침 발견, 리소스 조회, 공간 선택, 근거 확인과 합성 지식 등록을 완료한다. 리소스 전체에 토큰·실제 사용자 설정·비밀 경로 목록이 없어야 한다.
@@ -112,3 +112,4 @@ Git 한 저장소에서 클라이언트 산출물만 빌드한다. 서버 작업
 - 기존 유닛 중지·해제 → 폴더 이동(`~/PROJECTS/knowledge-service`→`axknowledge-service`, 데이터·백업 폴더) → 코드 배포·웹 빌드·운영 폴더 단위 테스트 OK → `axknowledge*` 유닛 연결·시작, 타이머 재개.
 - `~/.local/bin/kg` 제거, `~/.local/bin/axk` 연결. OMP 전역 MCP 이름 `knowledge`→`axknowledge`, 스킬·정책 확장 링크 교체. gamestudio `bin/studio.ts`(Studio 생성 시 `axk init`)와 `energyblast/AGENTS.md` 안내 갱신.
 - 점검: 서비스 active, 웹 200, MCP `serverInfo.name=axknowledge`, 도구 19개(접두사 없음), 백업·증분 수동 실행 성공(증분 변경 0), energyblast `axk doctor` 최신·`axk recall` 프로젝트 결정 1위.
+- 2026-12-26 정정(사용자 결정): MCP 서버 이름을 `ax`로 하고 도구 이름은 도메인 접두사(`knowledge_*`)로 되돌렸다. Storage 통합 후 `storage_*`와 함께 `mcp__ax_knowledge_search`, `mcp__ax_storage_get`으로 보인다. OMP 전역 설정 이름도 `ax`.

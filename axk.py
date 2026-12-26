@@ -223,22 +223,22 @@ def _remember_space(ns, spaces):
     """Records go to the primary space only; -s is accepted to confirm it, never to redirect."""
     if ns.space is not None and ns.space != spaces[0]:
         raise CliError(f"axk remember writes to the primary space {spaces[0]} only (got -s {ns.space}); "
-                       "use remember for an explicit other space", EXIT_USAGE)
+                       "use knowledge_remember for an explicit other space", EXIT_USAGE)
     return spaces[0]
 
 
 COMMANDS: dict[str, tuple[str, str, Any, Any]] = {
-    "write": ("write", "create a record", _build_write, lambda ns: _pick(ns, "space", *RECORD_FIELDS)),
-    "read": ("read", "read a record", _build_read, lambda ns: _pick(ns, "space", "id","offset","length","version")),
-    "update": ("update", "update a record (optimistic revision)", _build_update, _args_update),
-    "delete": ("delete", "delete a record", _build_delete, lambda ns: _pick(ns, "space", "id", "revision")),
-    "search": ("search", "search records across spaces", _build_search, _args_search),
-    "link": ("link", "link two records", _build_link, lambda ns: _pick(ns, "space", "id", "relation", "target_id")),
-    "unlink": ("unlink", "remove a link", _build_link, lambda ns: _pick(ns, "space", "id", "relation", "target_id")),
-    "neighbors": ("neighbors", "linked records", _build_space_id, lambda ns: _pick(ns, "space", "id")),
-    "history": ("history", "record version history", _build_space_id, lambda ns: _pick(ns, "space", "id")),
-    "metrics": ("metrics", "server capacity and search counters (admin)", _build_none, lambda ns: {}),
-    "restore": ("restore", "restore a history version", _build_restore, lambda ns: _pick(ns, "space", "id", "revision", "version")),
+    "write": ("knowledge_write", "create a record", _build_write, lambda ns: _pick(ns, "space", *RECORD_FIELDS)),
+    "read": ("knowledge_read", "read a record", _build_read, lambda ns: _pick(ns, "space", "id","offset","length","version")),
+    "update": ("knowledge_update", "update a record (optimistic revision)", _build_update, _args_update),
+    "delete": ("knowledge_delete", "delete a record", _build_delete, lambda ns: _pick(ns, "space", "id", "revision")),
+    "search": ("knowledge_search", "search records across spaces", _build_search, _args_search),
+    "link": ("knowledge_link", "link two records", _build_link, lambda ns: _pick(ns, "space", "id", "relation", "target_id")),
+    "unlink": ("knowledge_unlink", "remove a link", _build_link, lambda ns: _pick(ns, "space", "id", "relation", "target_id")),
+    "neighbors": ("knowledge_neighbors", "linked records", _build_space_id, lambda ns: _pick(ns, "space", "id")),
+    "history": ("knowledge_history", "record version history", _build_space_id, lambda ns: _pick(ns, "space", "id")),
+    "metrics": ("knowledge_metrics", "server capacity and search counters (admin)", _build_none, lambda ns: {}),
+    "restore": ("knowledge_restore", "restore a history version", _build_restore, lambda ns: _pick(ns, "space", "id", "revision", "version")),
     "space-create": ("space_create", "create a space", _build_space, lambda ns: {"space": ns.space}),
     "space-list": ("space_list", "list spaces", _build_none, lambda ns: {}),
 }
@@ -270,7 +270,7 @@ def build_parser() -> argparse.ArgumentParser:
     import enrollment
     enrollment.options(sub)
     p = sub.add_parser("call", help="call any tool with JSON arguments from stdin (or --json)")
-    p.add_argument("tool", help="tool name, e.g. read")
+    p.add_argument("tool", help="tool name, e.g. knowledge_read")
     p.add_argument("--json", dest="json_args", help="JSON object of arguments instead of stdin")
     p = sub.add_parser("tools", help="list server tools with input schemas")
     p.add_argument("--names", action="store_true", help="only print tool names")
@@ -354,7 +354,7 @@ def coerce_arguments(arguments: dict[str, Any], tool: Any | None) -> dict[str, A
 
 
 def _json_items(key: str, values: Any) -> list[Any]:
-    """Arrays of objects (e.g. remember_many --items) take JSON: one array, or one object
+    """Arrays of objects (e.g. knowledge_remember_many --items) take JSON: one array, or one object
     per repeated option."""
     if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
         return values
@@ -545,7 +545,7 @@ def main(argv: list[str] | None = None) -> int:
         ns = parser.parse_args(argv)
         if ns.command == "audit":
             args = _pick(ns, "space", "limit", "offset")
-            emit(asyncio.run(run_session(url, lambda c: call(c, "audit", args))))
+            emit(asyncio.run(run_session(url, lambda c: call(c, "knowledge_audit", args))))
             return 0
         if ns.command in enrollment.COMMANDS:
             try:
@@ -574,14 +574,14 @@ def main(argv: list[str] | None = None) -> int:
             async def scoped(client):
                 if ns.command == "remember":
                     args = _pick(ns, *RECORD_FIELDS, "replaces", "revision")
-                    return await call(client, "remember", dict(space=spaces[0], **args))
+                    return await call(client, "knowledge_remember", dict(space=spaces[0], **args))
                 tools = await list_all_tools(client)
                 available = (await call(client, "space_list", {}, tools))["result"]
                 selected = [s for s in spaces if s in available]
                 if not selected:
                     raise CliError("No accessible mapped spaces", EXIT_TOOL)
                 args = _search_args(ns, selected)
-                return dict(await call(client, "search", args, tools), searched=selected)
+                return dict(await call(client, "knowledge_search", args, tools), searched=selected)
 
             emit(asyncio.run(run_session(url, scoped)))
             return 0

@@ -4,8 +4,8 @@
 Records come from import_studio.records(root) exactly as migrate.py imported them. Each record is
 tracked by a logical key (subject, relation, file#chunk) in a local state file holding the claim id,
 the revision and a hash of the content this tool last saw on the server. Changed records are
-patched with update, vanished ones are soft-deleted with delete, returning ones
-are restored with restore. A claim whose server revision or content differs from the
+patched with knowledge_update, vanished ones are soft-deleted with knowledge_delete, returning ones
+are restored with knowledge_restore. A claim whose server revision or content differs from the
 state was changed by someone else and is never touched again.
 
   incremental.py ROOT --init            read-only check of the existing graph (no state written)
@@ -226,7 +226,7 @@ def entry_for(rec: dict, cid: str, revision: int, status: str, digest: str) -> d
 
 
 class Remote:
-    """Thin wrapper of the record tools over an MCP client from axk.run_session."""
+    """Thin knowledge_* wrapper over an MCP client from axk.run_session."""
 
     def __init__(self, client: Any, tools: list[Any]):
         self.client, self.tools = client, tools
@@ -236,7 +236,7 @@ class Remote:
 
     async def read(self, cid: str) -> dict | None:
         try:
-            row = await self._call("read", id=cid, offset=0, length=12000)
+            row = await self._call("knowledge_read", id=cid, offset=0, length=12000)
         except axk.CliError as exc:
             if exc.exit_code == axk.EXIT_TOOL and "not found" in str(exc):
                 return None
@@ -246,16 +246,16 @@ class Remote:
         return row
 
     async def write(self, rec: dict) -> dict:
-        return await self._call("write", **{k: rec[k] for k in FIELDS})
+        return await self._call("knowledge_write", **{k: rec[k] for k in FIELDS})
 
     async def update(self, cid: str, revision: int, patch: dict) -> dict:
-        return await self._call("update", id=cid, revision=revision, **patch)
+        return await self._call("knowledge_update", id=cid, revision=revision, **patch)
 
     async def delete(self, cid: str, revision: int) -> dict:
-        return await self._call("delete", id=cid, revision=revision)
+        return await self._call("knowledge_delete", id=cid, revision=revision)
 
     async def restore(self, cid: str, revision: int, version: int) -> dict:
-        return await self._call("restore", id=cid, revision=revision, version=version)
+        return await self._call("knowledge_restore", id=cid, revision=revision, version=version)
 
 
 def untouched(entry: dict, row: dict | None, deleted: bool) -> bool:

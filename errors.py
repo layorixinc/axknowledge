@@ -23,12 +23,12 @@ class Deleted(ValueError):
 
 CODES = [
     (Conflict, "REVISION_CONFLICT", False,
-     "Read the current record with the read tool, compare it with your change, and repeat only if "
+     "Read the current record with knowledge_read, compare it with your change, and repeat only if "
      "it still applies, using the revision you just read. Never guess a revision."),
     (NotFound, "NOT_FOUND", False,
      "Check the space and id, or search again. Do not create a replacement record automatically."),
     (Deleted, "DELETED", False,
-     "Inspect the history tool; use the restore tool only if restoring is intended."),
+     "Inspect knowledge_history; use knowledge_restore only if restoring is intended."),
     (Overloaded, "OVERLOADED", True, "Wait about one second and retry once; if it persists, stop and report."),
     (ValueError, "INVALID_ARGUMENT", False,
      "Fix the arguments as the message says; retrying the same arguments fails again."),
