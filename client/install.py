@@ -108,6 +108,8 @@ def plan_items(a, manifest, state):
     if a.storage_token_file:
         items.append(f"copy storage token to {TOKEN} (mode 600)")
     if a.mode == "full":
+        if not a.no_venv:
+            venv_works(a.python)
         items.append(f"unpack axk {manifest['version']} into {DATA / 'releases' / manifest['version']}")
         items.append("create a virtualenv and install client/requirements-client.txt" if not a.no_venv
                      else f"use the existing interpreter {a.python}")
@@ -118,6 +120,18 @@ def plan_items(a, manifest, state):
             else:
                 items.append(f"create {path}")
     return items
+
+
+def venv_works(python):
+    """Check before changing anything that `python -m venv` can build an environment with pip."""
+    with tempfile.TemporaryDirectory(prefix="axk-venv-check-") as tmp:
+        try:
+            ok = subprocess.run([python, "-m", "venv", tmp + "/v"], capture_output=True, timeout=120).returncode == 0
+        except OSError:
+            ok = False
+    if not ok:
+        raise Stop(f"{python} -m venv does not work here (Debian/Ubuntu: sudo apt install python3-venv), "
+                   "or pass --python with another Python 3.10+")
 
 
 def confirm(items, yes):
@@ -205,7 +219,12 @@ def install(a):
     same = bool(state) and state["version"] == manifest["version"] and state["mode"] == "full"
     if full and not same:
         (DATA / "releases").mkdir(parents=True, exist_ok=True)
-        final, python = prepare(a, manifest, zip_data)
+        try:
+            final, python = prepare(a, manifest, zip_data)
+        except BaseException:
+            if not state:
+                shutil.rmtree(DATA, ignore_errors=True)  # a first install leaves nothing behind
+            raise
         LAUNCHER.parent.mkdir(parents=True, exist_ok=True)
         LAUNCHER.write_text(f'#!/bin/sh\n{MARKER}\nexec "{python}" "{DATA}/current/axk.py" "$@"\n')
         LAUNCHER.chmod(0o755)

@@ -130,6 +130,17 @@ class Installer(unittest.TestCase):
         self.assertIn("SHA-256", proc.stderr)
         self.assertEqual(self.snapshot(), [])
 
+    def test_i8_a_python_without_venv_is_refused_before_any_change(self):
+        fake = self.home / "python-without-venv"
+        fake.write_text("#!/bin/sh\nexit 1\n")
+        fake.chmod(0o755)
+        command = [sys.executable, str(INSTALL), "install", "--tag", "v1.0.0", "--manifest-url",
+                   (self.v1 / "manifest.json").as_uri(), "--server", self.server, "--python", str(fake), "--yes"]
+        proc = subprocess.run(command, env=dict(os.environ, HOME=str(self.home)), capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("python3-venv", proc.stderr)
+        self.assertEqual(self.snapshot(), ["python-without-venv"])
+
     def test_i5_failed_update_keeps_the_working_version(self):
         self.run_installer("install", "--tag", "v1.0.0")
         type(self).serving = self.v2

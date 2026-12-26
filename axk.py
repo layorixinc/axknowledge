@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_URL = "http://192.168.219.105:8742/mcp"
-VERSION = "0.1.0"  # client release (WO-24); the server reports its release in server_info
+VERSION = "0.1.1"  # client release (WO-24); the server reports its release in server_info
 DEFAULT_TOKEN_FILE = "~/.config/ax/storage-token"
 
 FIELD_LIMITS = {"subject": 512, "relation": 100, "target": 512, "fact": 12000, "source": 2000}
