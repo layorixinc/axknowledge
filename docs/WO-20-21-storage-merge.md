@@ -1,6 +1,6 @@
 # WO-20·21 Storage를 `ax` MCP로 통합 (요청별 인증·2등급 토큰)
 
-상태: 기획 확정 · 설계 확정 · 구현 미착수
+상태: 구현 완료 · 운영 반영 완료 (2026-12-26)
 
 근거: [WO-20~27](WO-20-27-unified-mcp.md) WO-20·WO-21, 검토 보완(토큰 2등급, 요청별 본문 상한), 사용자 승인 2026-12-26("3번으로 진행").
 
@@ -56,3 +56,19 @@
 | L5 | 라이브 | 익명 128KB 초과 413, 관리자 1MiB 객체 성공, 1MiB+1 거절 | |
 | L6 | 라이브 | `tools/list` 27개, `server_info.storage` | |
 | R1 | 회귀 | `dev.py verify`, `storage.sandbox verify` | 통과 |
+
+## 4. 결과 (2026-12-26)
+
+| 시나리오 | 결과 | 근거 |
+|---|---|---|
+| S1-S4 | 통과 | `test_storage`(격리 DB) 5건 |
+| L1-L6 | 통과 | `test_live`(dev.py verify): 익명 8종 `AUTH_REQUIRED`, 틀린 토큰·`Basic`·접두사 없음·헤더 2개 401, 일반 토큰 왕복·secret `FORBIDDEN`·목록 제외, 관리자 reveal, 익명 128KB 초과 413, 1MiB 성공·1MiB+1 거절, 도구 27개 |
+| R1 | 통과 | `dev.py verify` 종료 0(unittest 161 OK, 브라우저·MCP·인수 시험 PASS), `storage.sandbox verify` PASS. 로그에 합성 비밀값 0건 |
+
+## 5. 운영 반영 (사용자 승인 2026-12-26)
+
+- 사전 점검: 배포 파일이 직전 배포(`6c8250b`)와 일치. 지식 백업 `knowledge-20261226T122627219805Z` 격리 복구 통과. Storage는 지식 백업에 없으므로 별도로 키 12개를 `DUMP`해 `~/.local/share/axknowledge-backups/storage-dump-<시각>.json`(0600)에 저장하고 빈 격리 DB에 `RESTORE`해 HASH·ZSET이 같음을 확인했다. 롤백 사본 `rollback-wo2021-20261226T212709.tar.gz`.
+- 토큰: `~/.local/share/axknowledge/storage-admin-token`은 기존 8741 Storage 토큰 파일로의 링크(값 복사 없음), `storage-general-token`은 새로 만든 0600 파일. 값은 출력하지 않았다.
+- 배포 후: 도구 27개(`storage_*` 8), 익명 `AUTH_REQUIRED`, 일반 토큰 secret `FORBIDDEN`·목록 제외, 관리자 reveal 없이 거절, 틀린 토큰 401, `server_info.storage` 두 등급 설정됨. 외부 검색 키를 서버 내부에서 읽어 auto 검색 정상(히트스톱·화폐 1위). 첫 시도 1회는 임베딩 API 응답 지연(ReadTimeout)으로 local 대체됐고, 키 조회 자체는 독립 실행으로 성공을 확인했다.
+- OMP 전역 설정: `storage` 항목 삭제, `ax` 항목에 관리자 토큰 Authorization 헤더 추가(설정 사본 `omp-mcp-<시각>.json`).
+- 8741 `gamestudio-graphiti.service`는 구형 연구 검색 때문에 그대로 둔다(WO-22). 같은 키를 쓰므로 두 경로 모두 같은 객체를 본다.
