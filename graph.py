@@ -100,6 +100,18 @@ def synchronized(fn):
     return run
 
 
+def describe(d, present, asked, groups):
+    """WO-09/WO-14: which asked words a result contains, and for a long record the passage where
+    they gather."""
+    d["matched"] = matched_words(asked, present, groups)
+    d["unmatched"] = [w for w in asked if w not in d["matched"]]
+    if len(d["fact"]) > PASSAGE:
+        # Relaxing the long-record penalty by the same measure lost ranks (docs/WO-14).
+        start, end, focus = passage(d["fact"], asked, groups)
+        if end > PREVIEW and focus > 0:
+            d["excerpt"] = dict(offset=start, text=d["fact"][start:end])
+
+
 # One writer process. Each mutation is one Cypher statement. SQLite is a
 # disposable, per-space search index, never an authority for graph contents.
 class Knowledge:
@@ -454,6 +466,49 @@ class Knowledge:
             scores[dst] = scores.get(dst, 0) + weight / (1 + seeds.index(src))
         return dict(sorted(scores.items(), key=lambda pair: (-pair[1], pair[0]))[:24])
 
+    @staticmethod
+    def _asked(idx, query_list):
+        """(asked words, index terms, rare identifiers) of a query for one space's index; the
+        caller holds the space lock."""
+        # FTS5's shadow table holds one row per record; count(*) on `docs` scans the index.
+        total = idx.execute("SELECT count(*) FROM docs_docsize").fetchone()[0]
+
+        def df(word):
+            return idx.execute(
+                "SELECT count(*) FROM docs WHERE docs MATCH ?", ('"' + word + '"',)
+            ).fetchone()[0]
+
+        # WO-12: whether "뼈가" is asked as "뼈" depends on the words this index knows.
+        asked = list(dict.fromkeys(shorten(w, df) for w in query_list))
+        terms = list(
+            dict.fromkeys(t for w in asked for t in ([w] if short(w) else tokens(w, parts=False)))
+        )
+        return asked, terms, identifiers(asked, df, total)
+
+    def annotate(self, query, docs):
+        """WO-19: give rows found outside the local search (vector hits read by id) the evidence
+        fields of local results, and return the (space, id) keys of rows lacking every rare
+        identifier the query asks for in their space."""
+        query_list = list(dict.fromkeys(query_words(query)))
+        lacking = set()
+        for space in dict.fromkeys(d["space"] for d in docs):
+            _, groups = (
+                expand(query)
+                if space == "gamestudio" or space.startswith("project:")
+                else (None, {})
+            )
+            with self.locks[space]:
+                asked, _, codes = self._asked(self.index(space), query_list)
+            for d in docs:
+                if d["space"] != space:
+                    continue
+                present = set(tokens(" ".join(d[k] for k in FIELDS)))
+                if "matched" not in d:
+                    describe(d, present, asked, groups)
+                if codes and not any(c in present for c in codes):
+                    lacking.add((space, d["id"]))
+        return lacking
+
     def search(self, spaces, query, limit=8, relation=None, revisions="current"):
         if len(query) > 400 or not 1 <= limit <= 50:
             raise ValueError("Expected searchable text (1..400 chars) and limit 1..50")
@@ -474,20 +529,7 @@ class Knowledge:
             name(space)
             with self.locks[space]:
                 idx = self.index(space)
-                # FTS5's shadow table holds one row per record; count(*) on `docs` scans the index.
-                total = idx.execute("SELECT count(*) FROM docs_docsize").fetchone()[0]
-
-                def df(word):
-                    return idx.execute(
-                        "SELECT count(*) FROM docs WHERE docs MATCH ?", ('"' + word + '"',)
-                    ).fetchone()[0]
-
-                # WO-12: whether "뼈가" is asked as "뼈" depends on the words this index knows.
-                asked = list(dict.fromkeys(shorten(w, df) for w in query_list))
-                terms = list(
-                    dict.fromkeys(t for w in asked for t in ([w] if short(w) else tokens(w, parts=False)))
-                )
-                codes = identifiers(asked, df, total)
+                asked, terms, codes = self._asked(idx, query_list)
                 priors, direct = candidates(idx, terms, groups, intent, relation, limit, codes)
                 if revisions == "all":
                     pidx, past = self.past_index(space)
@@ -517,15 +559,7 @@ class Knowledge:
                 for row in rows:
                     d = unpack(space, row)
                     present = set(tokens(" ".join(d[k] for k in FIELDS)))
-                    # WO-09: let the consumer see which asked words this result contains.
-                    d["matched"] = matched_words(asked, present, groups)
-                    d["unmatched"] = [w for w in asked if w not in d["matched"]]
-                    if len(d["fact"]) > PASSAGE:
-                        # WO-14: hand the consumer the passage where the asked words gather. Relaxing
-                        # the long-record penalty by the same measure lost ranks (docs/WO-14).
-                        start, end, focus = passage(d["fact"], asked, groups)
-                        if end > PREVIEW and focus > 0:
-                            d["excerpt"] = dict(offset=start, text=d["fact"][start:end])
+                    describe(d, present, asked, groups)
                     yield (
                         d["id"],
                         (

@@ -36,6 +36,9 @@ def promote(rows, primary, relevant):
     """WO-18: move the first relevant decision of the current project (primary space) to the top.
     Returns True when the order changed."""
     for i, d in enumerate(rows):
+        # WO-19: a past version stays searchable but never leads.
+        if d.get("superseded"):
+            continue
         if d["space"] == primary and d["relation"] in DECISIVE and (d["space"], d["id"]) in relevant:
             if i:
                 rows.insert(0, rows.pop(i))
@@ -51,8 +54,34 @@ def prioritize(rows, spaces, dense=()):
         d["space_role"] = "primary" if d["space"] == primary else "shared"
     if len(spaces) < 2:
         return False
-    relevant = set(dense) | {(d["space"], d["id"]) for d in rows if coverage(d) >= 0.5}
+    # A past version's words never make the current version of the same id relevant (WO-19).
+    relevant = set(dense) | {
+        (d["space"], d["id"]) for d in rows if not d.get("superseded") and coverage(d) >= 0.5
+    }
     return promote(rows, primary, relevant)
+
+
+PINNED, RELATIVE = 2, 0.9
+
+
+def pinned(by_space, primary):
+    """WO-19: the current project's dense hits that a crowded shared space would push out of the
+    fused list: its top PINNED keys, and those of them close enough to the overall best dense score
+    (RELATIVE) to count as relevant for promotion."""
+    best = max((s for hits in by_space.values() for s, _ in hits[:1]), default=0.0)
+    top = by_space.get(primary, [])[:PINNED]
+    keys = [(primary, cid) for _, cid in top]
+    strong = [(primary, cid) for s, cid in top[:1] if best > 0 and s >= RELATIVE * best]
+    return keys, strong
+
+
+def rare_last(rows, lacking):
+    """WO-19: rows without the query's rare identifier follow the rows that have it (stable)."""
+    if not lacking:
+        return rows
+    return [d for d in rows if (d["space"], d["id"]) not in lacking] + [
+        d for d in rows if (d["space"], d["id"]) in lacking
+    ]
 
 
 def fuse(a, b):
@@ -201,14 +230,16 @@ class Engine:
         )
         self.metrics["query_embeds"] += 1
         vector = (await self.provider.embed([prompt + query]))[0]
-        dense = []
-        for space in spaces:
-            for score, cid in self.sync.index.top(space, vector, relation, n):
-                dense.append((score, (space, cid)))
+        by_space = {space: self.sync.index.top(space, vector, relation, n) for space in spaces}
+        dense = [(score, (space, cid)) for space, hits in by_space.items() for score, cid in hits]
         ordered = [k for _, k in sorted(dense, reverse=True)[:n]]
         dense_top = ordered[:3]
         docs = {(d["space"], d["id"]): d for d in local}
         keys = fuse(list(docs), ordered)[:n]
+        if len(spaces) > 1:
+            pins, strong = pinned(by_space, spaces[0])
+            keys += [k for k in pins if k not in keys]
+            dense_top += strong
         missing = [k for k in keys if k not in docs]
         if missing:
             docs.update(
@@ -219,15 +250,14 @@ class Engine:
                     ),
                 )
             )
+        live = [
+            d
+            for d in map(docs.get, keys)
+            if not d["deleted"] and (not relation or relation == d["relation"])
+        ]
+        lacking = await asyncio.to_thread(self.store.annotate, query, live)
         # WO-05: the judge and the caller see one representative per content.
-        rows = group(
-            [
-                d
-                for d in map(docs.get, keys)
-                if not d["deleted"] and (not relation or relation == d["relation"])
-            ],
-            n,
-        )
+        rows = group(rare_last(live, lacking), len(keys))
         evidence = "unjudged"
         if mode == "auto" and rows:
             self.metrics["judge_calls"] += 1

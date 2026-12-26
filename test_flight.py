@@ -51,6 +51,9 @@ class FakeStore:
     def read(self, space, cid):
         raise AssertionError("dense index is empty in these tests")
 
+    def annotate(self, query, docs):
+        return set()
+
 
 class FakeProvider:
     def __init__(self):
@@ -107,6 +110,89 @@ class Promote(unittest.TestCase):
             self.assertEqual(case[0]["id"], "s1")
         shared = [scored("gamestudio", "s1"), scored("gamestudio", "dec", "Decision")]
         self.assertFalse(promote(shared, "project:x", {("gamestudio", "dec")}))
+
+
+class PastVersions(unittest.TestCase):
+    """V4 (WO-19): past versions stay searchable but never lead or lend relevance."""
+
+    def past(self, cid, matched, unmatched):
+        d = scored("project:x", cid, "Decision", matched, unmatched)
+        d.update(superseded=True, current_revision=2)
+        return d
+
+    def test_v4_past_decision_is_not_promoted(self):
+        from hybrid import prioritize
+
+        rows = [scored("gamestudio", "s1"), self.past("dec", 2, 0)]
+        self.assertFalse(prioritize(rows, ("project:x", "gamestudio")))
+        self.assertEqual(rows[0]["id"], "s1")
+
+    def test_v4_past_match_does_not_lend_relevance_to_the_current_version(self):
+        from hybrid import prioritize
+
+        rows = [scored("gamestudio", "s1"), self.past("dec", 2, 0),
+                scored("project:x", "dec", "Decision", 0, 2)]
+        self.assertFalse(prioritize(rows, ("project:x", "gamestudio")))
+        # A dense hit on the current version still counts; the past text stays where it was.
+        self.assertTrue(prioritize(rows, ("project:x", "gamestudio"), [("project:x", "dec")]))
+        self.assertEqual([d.get("superseded", False) for d in rows], [False, False, True])
+        self.assertEqual(rows[0]["id"], "dec")
+
+
+class DenseStore(FakeStore):
+    """Local search finds shared records only; the dense index decides the rest."""
+
+    def __init__(self, lacking=()):
+        super().__init__()
+        self.lacking = set(lacking)
+
+    def search(self, spaces, query, limit=8, relation=None, revisions="current"):
+        return [scored("gamestudio", f"s{i}") for i in range(limit)]
+
+    def read(self, space, cid):
+        return scored(space, cid, "Decision" if cid == "dec" else "documents", 0, 0)
+
+    def annotate(self, query, docs):
+        for d in docs:
+            d.setdefault("matched", [])
+            d.setdefault("unmatched", ["w"])
+        return self.lacking
+
+
+class DenseTests(unittest.IsolatedAsyncioTestCase):
+    SHARED = [(0.50 - i / 1000, f"g{i}") for i in range(8)]
+
+    async def make(self, project, lacking=()):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.engine = Engine(DenseStore(lacking), Path(self.tmp.name), {"project:x", "gamestudio"},
+                             provider=FakeProvider())
+        scores = {"gamestudio": self.SHARED, "project:x": project}
+        self.engine.sync.index.top = lambda space, v, rel, n: scores[space][:n]
+
+    async def asyncTearDown(self):
+        await self.engine.close()
+        self.tmp.cleanup()
+
+    async def test_v1_primary_dense_top_survives_and_leads(self):
+        await self.make([(0.48, "dec"), (0.30, "p1")])
+        r = await self.engine.search(["project:x", "gamestudio"], "q", 5, None, "hybrid")
+        self.assertEqual(r["result"][0]["id"], "dec")
+        self.assertEqual(r["priority"], "project_decision")
+
+    async def test_v2_weak_primary_hit_is_kept_but_not_promoted(self):
+        await self.make([(0.40, "dec")])
+        r = await self.engine.search(["project:x", "gamestudio"], "q", 20, None, "hybrid")
+        ids = [d["id"] for d in r["result"]]
+        self.assertIn("dec", ids)
+        self.assertNotEqual(ids[0], "dec")
+        self.assertNotIn("priority", r)
+
+    async def test_v3_rows_lacking_a_rare_name_follow_the_others(self):
+        await self.make([], lacking={("gamestudio", "g0")})
+        r = await self.engine.search(["gamestudio"], "q", 20, None, "hybrid")
+        ids = [d["id"] for d in r["result"]]
+        self.assertEqual(ids[-1], "g0")
+        self.assertIn("matched", next(d for d in r["result"] if d["id"] == "g1"))
 
 
 class PriorityStore(FakeStore):

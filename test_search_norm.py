@@ -35,6 +35,9 @@ DOCS = [
     # S4: "평가" is a word the index knows, so it must not widen to "평*".
     ("eval", "평가 기준", "렌더 평가 기준을 정리했다.", "synthetic:eval"),
     ("mean", "평균 속도", "평균 속도를 측정했다.", "synthetic:mean"),
+    # V5 (WO-19): a rare name, and a guide that lacks it.
+    ("fs", "FootSoldier 자세", "FootSoldier 자세를 COCO-18 순서로 표시했다.", "synthetic:fs"),
+    ("nofs", "스켈레톤 가이드", "스켈레톤 가이드 작성 규칙을 정리했다.", "synthetic:nofs"),
 ]
 
 
@@ -83,6 +86,25 @@ class Normalization(unittest.TestCase):
         self.assertEqual(fact[excerpt["offset"]:excerpt["offset"] + len(excerpt["text"])], excerpt["text"])
         # A record whose words sit in its visible start needs no excerpt.
         self.assertNotIn("excerpt", next(d for d in found if d["id"] == self.ids["partial"]))
+
+    def test_v5_annotate_rows_found_outside_local_search(self):
+        # WO-19: rows read by id (vector-only hits) get the same evidence fields as local results,
+        # and the rows lacking an asked rare name are reported.
+        docs = [self.store.read(SPACE, self.ids[k]) for k in ("fs", "nofs", "report")]
+        lacking = self.store.annotate("FootSoldier 스켈레톤 가이드", docs)
+        self.assertEqual(lacking, {(SPACE, self.ids["nofs"]), (SPACE, self.ids["report"])})
+        self.assertIn("footsoldier", docs[0]["matched"])
+        self.assertEqual(docs[1]["unmatched"], ["footsoldier"])
+        report = self.store.read(SPACE, self.ids["report"])
+        self.assertEqual(self.store.annotate("시각 평가 상위 5", [report]), set())
+        excerpt = report["excerpt"]
+        self.assertIn("시각 평가 상위 5개", excerpt["text"])
+        self.assertEqual(report["fact"][excerpt["offset"]:excerpt["offset"] + len(excerpt["text"])],
+                         excerpt["text"])
+        # Fields already computed by the local search stay as they are.
+        kept = dict(self.store.read(SPACE, self.ids["fs"]), matched=["x"], unmatched=[])
+        self.store.annotate("FootSoldier", [kept])
+        self.assertEqual(kept["matched"], ["x"])
 
     def test_s4_known_word_keeps_its_spelling(self):
         found = self.search("평가 기준")
