@@ -75,6 +75,19 @@ class FakeProvider:
         self.closed = True
 
 
+class Allowlist(unittest.TestCase):
+    def test_a1_policy_file(self):
+        # WO-16: ["*"] allows every space, including spaces created later.
+        from hybrid import allowlist
+
+        self.assertEqual(allowlist(["*"]), (set(), True))
+        self.assertEqual(allowlist(["gamestudio", "project:a"]), ({"gamestudio", "project:a"}, False))
+        self.assertEqual(allowlist([]), (set(), False))
+        for bad in (["*", "gamestudio"], "gamestudio", ["Bad Name"]):
+            with self.assertRaises(ValueError):
+                allowlist(bad)
+
+
 class EngineTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()

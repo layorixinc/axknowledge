@@ -141,13 +141,14 @@ def _url(match: re.Match) -> str:
     try:
         parts = urlsplit(raw)
         host = (parts.hostname or "").lower()
+        # A placeholder port ("http://localhost:PORT/") raises only when read.
+        port = parts.port
     except ValueError:
         return "<url>" + tail
     if not host:
         return "<url>" + tail
     if host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}:
-        port = f":{parts.port}" if parts.port else ""
-        return f"<url:{host}{port}>{tail}"
+        return f"<url:{host}{f':{port}' if port else ''}>{tail}"
     if IPV4_RE.fullmatch(host):
         return "<url:ip-host>" + tail
     public = (host in PUBLIC_HOSTS or host.endswith((".wikipedia.org", ".readthedocs.io"))

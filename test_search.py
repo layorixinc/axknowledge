@@ -124,6 +124,13 @@ class SearchTests(unittest.TestCase):
         self.assertIn("rank:top", expand("베스트 다섯")[1])
         self.assertIn("motion:wobble", expand("몸통 출렁")[1])
 
+    def test_redact_tolerates_placeholder_ports(self):
+        # WO-16: "localhost:PORT" in a record stopped vector sync and judged searches.
+        from import_studio import redact
+
+        self.assertEqual(redact("see http://localhost:PORT/mcp now"), "see <url> now")
+        self.assertEqual(redact("http://127.0.0.1:8742/"), "<url:127.0.0.1:8742>")
+
     def test_fusion(self):
         self.assertEqual(fuse(["a", "b"], ["c", "b"])[:3], ["b", "a", "c"])
         self.assertEqual(fuse([], ["d"]), ["d"])

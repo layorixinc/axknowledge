@@ -8,6 +8,22 @@ from import_studio import redact
 from sync_vectors import Sync
 
 
+def allowlist(policy):
+    """External-search policy (external-spaces.json): a list of spaces, or ["*"] for every space,
+    including spaces created later. Returns (spaces, everything)."""
+    from graph import name
+
+    if not isinstance(policy, list):
+        raise ValueError("Expected list of external spaces")
+    if "*" in policy:
+        if policy != ["*"]:
+            raise ValueError('Use ["*"] alone or a list of spaces')
+        return set(), True
+    for space in policy:
+        name(space)
+    return set(policy), False
+
+
 def fuse(a, b):
     weights = {}
     for ids in (a, b):

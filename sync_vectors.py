@@ -84,3 +84,8 @@ class Sync:
                         len(self.pending),
                     )
                     await asyncio.sleep(60)
+                except Exception:
+                    # WO-16: an unexpected error used to end this task silently, stopping every
+                    # later vector update. Log it and retry instead.
+                    logging.exception("Vector sync failed (%d records pending)", len(self.pending))
+                    await asyncio.sleep(60)
