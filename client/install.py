@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""axk client installer (WO-26). Linux, macOS and Windows; Python 3.10+, standard library only.
+"""axk client installer (WO-26). Linux, macOS and Windows. The installer runs on any Python 3; axk needs Python 3.11+.
 
   python3 install.py install --tag v0.2.0 [--mode full|mcp] [--storage-token-file FILE]
   python3 install.py uninstall [--remove-token]
@@ -146,6 +146,17 @@ def venv_python(folder):
     return folder / ("Scripts/python.exe" if WINDOWS else "bin/python")
 
 
+def python_ok(python):
+    """Check before changing anything that `python` is Python 3.11+ (the MCP client packages need it)."""
+    try:
+        out = subprocess.run([python, "-c", "import sys; print(sys.version_info >= (3, 11))"],
+                             capture_output=True, text=True, timeout=60).stdout.strip()
+    except OSError:
+        out = ""
+    if out == "False":
+        raise Stop(f"{python} is older than Python 3.11; pass --python with Python 3.11 or newer")
+
+
 def venv_works(python):
     """Check before changing anything that `python -m venv` can build an environment with pip."""
     with tempfile.TemporaryDirectory(prefix="axk-venv-check-") as tmp:
@@ -156,7 +167,7 @@ def venv_works(python):
             ok = False
     if not ok:
         raise Stop(f"{python} -m venv does not work here (Debian/Ubuntu: sudo apt install python3-venv), "
-                   "or pass --python with another Python 3.10+")
+                   "or pass --python with another Python 3.11+")
 
 
 def plan_items(a, manifest, state):
@@ -177,6 +188,7 @@ def plan_items(a, manifest, state):
         if WINDOWS:
             items.append(f"set the per-user environment variable {TOKEN_ENV} (read by OMP for the header)")
     if a.mode == "full":
+        python_ok(a.python)
         if not a.no_venv:
             venv_works(a.python)
         items.append(f"unpack axk {manifest['version']} into {DATA / 'releases' / manifest['version']}")

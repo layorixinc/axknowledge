@@ -151,6 +151,23 @@ class Installer(unittest.TestCase):
         self.assertIn("python3-venv", proc.stderr)
         self.assertEqual(self.snapshot(), ["python-without-venv"])
 
+    def test_i11_an_old_python_is_refused_before_any_change(self):
+        old = Path(tempfile.mkdtemp())
+        try:
+            subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(old / "v")], check=True)
+            # A Python that reports itself older than 3.11.
+            site = next((old / "v").rglob("site-packages"))
+            (site / "sitecustomize.py").write_text("import sys\nsys.version_info = (3, 10, 0)\n")
+            python = old / "v" / ("Scripts/python.exe" if WINDOWS else "bin/python")
+            command = [sys.executable, str(INSTALL), "install", "--tag", "v1.0.0", "--manifest-url",
+                       (self.v1 / "manifest.json").as_uri(), "--server", self.server, "--python", str(python), "--yes"]
+            proc = subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=120)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("3.11", proc.stderr)
+            self.assertEqual(self.snapshot(), [])
+        finally:
+            shutil.rmtree(old)
+
     def test_i5_failed_update_keeps_the_working_version(self):
         self.run_installer("install", "--tag", "v1.0.0")
         type(self).serving = self.v2

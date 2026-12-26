@@ -11,7 +11,7 @@
  },
  "files": {
   "CHANGELOG.md": {
-   "sha256": "41e3162085716a51979b8fbd703dcb9603abe015d7bd3e421936696f426dbdb3",
+   "sha256": "20fa1c11d966029328810248cc6b528cc2ed1969b183f91ee57f0faff991fc10",
    "size": 1403
   },
   "SKILL.md": {
@@ -23,8 +23,8 @@
    "size": 23681
   },
   "install.py": {
-   "sha256": "54699cee8a168a75929d3133a08f92b7bda57b42f688f82445819be96f4c41a3",
-   "size": 18119
+   "sha256": "924931c67a272f8c7cf4cc47a0770b683222102c6e1955a726e129c03eab89b1",
+   "size": 18652
   }
  },
  "min_version": "0.1.0",
@@ -34,7 +34,7 @@
   "macos",
   "windows"
  ],
- "python": ">=3.10",
+ "python": ">=3.11",
  "repository": "https://github.com/layorixinc/axknowledge",
  "tag": "v0.2.0",
  "version": "0.2.0"
