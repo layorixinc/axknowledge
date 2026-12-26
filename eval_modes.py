@@ -72,7 +72,7 @@ async def run(a):
         engine = Engine(store, Path(home), set(a.external), Metered())
         report = {}
         try:
-            for path in SETS:
+            for path in a.questions:
                 for name, items in json.loads(path.read_text()).items():
                     if not isinstance(items, list):
                         continue
@@ -109,6 +109,7 @@ def main():
     p.add_argument("--vectors", type=Path, required=True)
     p.add_argument("--external", nargs="+", default=["gamestudio"])
     p.add_argument("--modes", nargs="+", default=["local", "hybrid", "auto"])
+    p.add_argument("--questions", type=Path, nargs="+", default=SETS)
     a = p.parse_args()
     os.environ["KG_DB_PORT"] = str(a.db_port)
     json.dump(asyncio.run(run(a)), sys.stdout, ensure_ascii=False, indent=1)

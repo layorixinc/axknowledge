@@ -12,7 +12,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 URL = os.environ["KG_TEST_URL"]
-SEARCH_META = {"score", "matched", "unmatched"}
+SEARCH_META = {"score", "matched", "unmatched", "space_role", "excerpt"}
 assert URL.startswith("http://127.0.0.1:")
 
 

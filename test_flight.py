@@ -88,6 +88,65 @@ class Allowlist(unittest.TestCase):
                 allowlist(bad)
 
 
+def scored(space, cid, relation="documents", matched=1, unmatched=1):
+    d = doc(space, "q", 0, relation)
+    d.update(id=cid, matched=["w"] * matched, unmatched=["u"] * unmatched)
+    return d
+
+
+class Promote(unittest.TestCase):
+    def test_r1_r2_relevant_primary_decision_moves_first(self):
+        from hybrid import promote
+
+        rows = [scored("gamestudio", "s1"), scored("gamestudio", "s2"), scored("project:x", "fact"),
+                scored("project:x", "dec", "Decision")]
+        self.assertTrue(promote(rows, "project:x", {("project:x", "dec")}))
+        self.assertEqual([d["id"] for d in rows], ["dec", "s1", "s2", "fact"])
+        for case in ([scored("gamestudio", "s1"), scored("project:x", "dec", "Decision")], ):
+            self.assertFalse(promote(case, "project:x", set()))  # not relevant
+            self.assertEqual(case[0]["id"], "s1")
+        shared = [scored("gamestudio", "s1"), scored("gamestudio", "dec", "Decision")]
+        self.assertFalse(promote(shared, "project:x", {("gamestudio", "dec")}))
+
+
+class PriorityStore(FakeStore):
+    """Shared research ranks first; the project's decision answers the question."""
+
+    def search(self, spaces, query, limit=8, relation=None, revisions="current"):
+        rows = [scored("gamestudio", f"s{i}", matched=2, unmatched=0) for i in range(3)]
+        if "project:x" in spaces:
+            rows.append(scored("project:x", "dec", "Decision", matched=1, unmatched=1))
+        return rows[:limit]
+
+
+class PriorityTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.provider = FakeProvider()
+        self.engine = Engine(PriorityStore(), Path(self.tmp.name), {"project:x", "gamestudio"},
+                             provider=self.provider)
+
+    async def asyncTearDown(self):
+        await self.engine.close()
+        self.tmp.cleanup()
+
+    async def test_r3_project_decision_leads_and_judge_pick_follows(self):
+        self.provider.pick = 1
+        r = await self.engine.search(["project:x", "gamestudio"], "q", 5, None, "auto")
+        self.assertEqual([d["id"] for d in r["result"]][:2], ["dec", "s1"])
+        self.assertEqual(r["priority"], "project_decision")
+        self.assertEqual({d["space"]: d["space_role"] for d in r["result"]},
+                         {"project:x": "primary", "gamestudio": "shared"})
+        local = await self.engine.search(["project:x", "gamestudio"], "q", 5, None, "local")
+        self.assertEqual(local["result"][0]["id"], "dec")
+
+    async def test_r4_single_space_keeps_order(self):
+        r = await self.engine.search(["gamestudio"], "q", 5, None, "local")
+        self.assertEqual([d["id"] for d in r["result"]], ["s0", "s1", "s2"])
+        self.assertTrue(all(d["space_role"] == "primary" for d in r["result"]))
+        self.assertNotIn("priority", r)
+
+
 class EngineTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()

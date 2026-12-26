@@ -24,6 +24,37 @@ def allowlist(policy):
     return set(policy), False
 
 
+DECISIVE = ("Decision", "Preference")
+
+
+def coverage(d):
+    asked = len(d.get("matched", ())) + len(d.get("unmatched", ()))
+    return len(d.get("matched", ())) / asked if asked else 0.0
+
+
+def promote(rows, primary, relevant):
+    """WO-18: move the first relevant decision of the current project (primary space) to the top.
+    Returns True when the order changed."""
+    for i, d in enumerate(rows):
+        if d["space"] == primary and d["relation"] in DECISIVE and (d["space"], d["id"]) in relevant:
+            if i:
+                rows.insert(0, rows.pop(i))
+            return bool(i)
+    return False
+
+
+def prioritize(rows, spaces, dense=()):
+    """WO-18: label each result's role and lead with a relevant project decision. The first space
+    is the current project (kg scope order); relevance is a dense top-3 hit or half the asked words."""
+    primary = spaces[0]
+    for d in rows:
+        d["space_role"] = "primary" if d["space"] == primary else "shared"
+    if len(spaces) < 2:
+        return False
+    relevant = set(dense) | {(d["space"], d["id"]) for d in rows if coverage(d) >= 0.5}
+    return promote(rows, primary, relevant)
+
+
 def fuse(a, b):
     weights = {}
     for ids in (a, b):
@@ -120,9 +151,14 @@ class Engine:
         )
         n = max(8, limit) if online else limit
         local = await asyncio.to_thread(self.store.search, spaces, query, n, relation, revisions)
+        # The hybrid path fuses and judges the unpromoted local order, then promotes itself.
+        rows = list(local)
+        promoted = prioritize(rows, spaces)
         result = dict(
-            result=local[:limit], mode="local", evidence="unjudged", cached=False
+            result=rows[:limit], mode="local", evidence="unjudged", cached=False
         )
+        if promoted:
+            result["priority"] = "project_decision"
         if online:
             try:
                 async with asyncio.timeout(5):
@@ -146,15 +182,11 @@ class Engine:
             )
         if epoch != self.sync.generation:
             self.metrics["index_changed"] += 1
-            return dict(
-                result=await asyncio.to_thread(
-                    self.store.search, spaces, query, limit, relation, revisions
-                ),
-                mode="local",
-                reason="index_changed",
-                evidence="unjudged",
-                cached=False,
-            )
+            fresh = await asyncio.to_thread(self.store.search, spaces, query, limit, relation, revisions)
+            changed = dict(result=fresh, mode="local", reason="index_changed", evidence="unjudged", cached=False)
+            if prioritize(fresh, spaces):
+                changed["priority"] = "project_decision"
+            return changed
         if result.get("reason") not in ("provider_unavailable", "provider_queue_timeout"):
             self.cache[key] = (time.monotonic() + 300, result)
             if len(self.cache) > 128:
@@ -174,6 +206,7 @@ class Engine:
             for score, cid in self.sync.index.top(space, vector, relation, n):
                 dense.append((score, (space, cid)))
         ordered = [k for _, k in sorted(dense, reverse=True)[:n]]
+        dense_top = ordered[:3]
         docs = {(d["space"], d["id"]): d for d in local}
         keys = fuse(list(docs), ordered)[:n]
         missing = [k for k in keys if k not in docs]
@@ -206,7 +239,12 @@ class Engine:
             else:
                 rows.insert(0, rows.pop(pick))
                 evidence = "selected_first"
-        return dict(result=rows[:limit], mode=mode, evidence=evidence, cached=False)
+        out = dict(result=rows, mode=mode, evidence=evidence, cached=False)
+        if prioritize(rows, spaces, dense_top):
+            # The judge's pick, if any, now follows the project's decision.
+            out["priority"] = "project_decision"
+        out["result"] = rows[:limit]
+        return out
 
     async def close(self):
         """Call after the sync worker stopped: cancels searches, then releases clients."""
