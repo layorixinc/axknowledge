@@ -10,11 +10,14 @@ export default function knowledgePolicy(pi: any) {
     if (event.reason === 'revive') return;
     let scope;
     try {
-      const axk = join(homedir(), '.local/bin/axk');
-      const options = { cwd: ctx.cwd, timeout: 2000 };
+      // Windows runs the installer's axk.cmd launcher, which needs a shell; quote the path for spaces.
+      const windows = process.platform === 'win32';
+      const launcher = join(homedir(), '.local', 'bin', windows ? 'axk.cmd' : 'axk');
+      const axk = windows ? `"${launcher}"` : launcher;
+      const options = { cwd: ctx.cwd, timeout: windows ? 4000 : 2000, shell: windows };
       const { stdout } = await run(axk, ['scope'], options).catch(async () => {
         const retry = await run(axk, ['sync', '--current'], {
-          ...options, timeout: 4000, env: { ...process.env, KG_TIMEOUT: '2' },
+          ...options, timeout: windows ? 6000 : 4000, env: { ...process.env, KG_TIMEOUT: '2' },
         });
         if (!JSON.parse(retry.stdout).synced.length) throw new Error('No pending registration');
         return run(axk, ['scope'], options);

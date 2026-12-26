@@ -1,6 +1,5 @@
 """Trusted local routes, portable project identity, and durable pending registrations."""
 import asyncio
-import fcntl
 import json
 import os
 import re
@@ -46,7 +45,7 @@ def read_descriptor(root):
     path = root / '.omp/knowledge.json'
     if path.is_symlink() or path.parent.is_symlink():
         raise ValueError('Refusing symlinked project metadata')
-    d = json.loads(path.read_text())
+    d = json.loads(path.read_text(encoding='utf-8'))
     if not isinstance(d, dict) or d != descriptor(d.get('projectId'), d.get('profile')):
         raise ValueError('Project metadata does not match its profile')
     return d
@@ -70,7 +69,7 @@ def register(root, rules, spec, action):
         raise ValueError('Refusing symlinked .omp')
     if action == 'init' and not path.exists():
         path.parent.mkdir(exist_ok=True)
-        with path.open('x') as f:
+        with path.open('x', encoding='utf-8') as f:
             json.dump(spec, f, indent=2)
             f.write('\n')
     elif read_descriptor(root) != spec:
@@ -84,13 +83,36 @@ def detach(root, rules):
 
 
 @contextmanager
+def exclusive(lock):
+    """Hold an exclusive lock on an open file: flock on Linux/macOS, a 1-byte region lock on Windows."""
+    if os.name == 'nt':
+        import msvcrt
+        import time
+        lock.seek(0)
+        while True:
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+@contextmanager
 def registry():
     RULES.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with RULES.with_suffix('.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        data = json.loads(RULES.read_text()) if RULES.exists() else {}
+    with RULES.with_suffix('.lock').open('a+') as lock, exclusive(lock):
+        data = json.loads(RULES.read_text(encoding='utf-8')) if RULES.exists() else {}
         yield data
-        with tempfile.NamedTemporaryFile('w', dir=RULES.parent, delete=False) as tmp:
+        with tempfile.NamedTemporaryFile('w', dir=RULES.parent, delete=False, encoding='utf-8') as tmp:
             json.dump(data, tmp, indent=2)
             tmp.flush()
             os.fsync(tmp.fileno())
@@ -154,7 +176,7 @@ def run(ns, url, axk):
                 if cmd == 'init' else read_descriptor(root))
         with registry() as rules:
             register(root, rules, spec, cmd)
-    rules = json.loads(RULES.read_text()) if RULES.exists() else {}
+    rules = json.loads(RULES.read_text(encoding='utf-8')) if RULES.exists() else {}
     if cmd == 'projects':
         return rules
     if cmd == 'doctor':

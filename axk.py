@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_URL = "http://192.168.219.105:8742/mcp"
-VERSION = "0.1.1"  # client release (WO-24); the server reports its release in server_info
+VERSION = "0.2.0"  # client release (WO-24); the server reports its release in server_info
 DEFAULT_TOKEN_FILE = "~/.config/ax/storage-token"
 
 FIELD_LIMITS = {"subject": 512, "relation": 100, "target": 512, "fact": 12000, "source": 2000}
@@ -262,7 +262,8 @@ def load_storage_token(path: Path) -> str:
         value = path.read_text(encoding="utf-8").strip()
     except OSError as exc:
         raise CliError(f"cannot read storage token file {path}: {exc.strerror or exc}", EXIT_USAGE) from None
-    if mode & 0o077:
+    # Windows has no POSIX mode bits; the file sits in the user's profile, protected by its ACL.
+    if os.name != "nt" and mode & 0o077:
         raise CliError(f"storage token file {path} is readable by others; run: chmod 600 {path}", EXIT_USAGE)
     if len(value) < 32:
         raise CliError(f"storage token file {path} does not hold a token", EXIT_USAGE)
@@ -336,7 +337,7 @@ def _write_output(path: Path, meta: dict) -> dict:
     value = meta.pop("value")
     data = (base64.b64decode(value) if meta.get("kind") == "binary"
             else (json.dumps(value, ensure_ascii=False) if meta.get("kind") == "json" else value).encode())
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(data)
     return dict(meta, output=str(path))
@@ -638,6 +639,11 @@ def parse_json_object(text: str) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if os.name == "nt":
+        # JSON output is UTF-8 everywhere (the Windows default would be the legacy code page).
+        for stream in (sys.stdout, sys.stderr):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8")
     url = os.environ.get("KG_URL") or DEFAULT_URL
     parser = build_parser()
     import enrollment

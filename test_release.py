@@ -28,7 +28,7 @@ class Release(unittest.TestCase):
         self.assertEqual(release.sha256(out["axk-client.zip"]), m["files"]["axk-client.zip"]["sha256"])
         self.assertEqual(release.verify(self.tmp / "dist")["manifest.json"], (self.tmp / "dist/manifest.json").read_bytes())
         self.assertEqual(set(m["contents"]), set(release.CLIENT_FILES))
-        self.assertEqual((m["version"], m["tag"], m["os"]), (axk.VERSION, "v" + axk.VERSION, ["linux"]))
+        self.assertEqual((m["version"], m["tag"], m["os"]), (axk.VERSION, "v" + axk.VERSION, ["linux", "macos", "windows"]))
 
     def test_r1_build_refuses_a_tree_that_differs_from_the_committed_manifest(self):
         m = release.manifest(ROOT, axk.VERSION, "v" + axk.VERSION)

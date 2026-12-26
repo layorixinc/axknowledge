@@ -1,5 +1,6 @@
 """WO-17 CLI options and version digests (pure): .venv/bin/python -m unittest test_cli"""
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,10 +50,11 @@ class StorageCli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             token = Path(tmp, "storage-token")
             token.write_text("a" * 64 + "\n")
-            token.chmod(0o644)
-            with self.assertRaisesRegex(axk.CliError, "chmod 600"):
-                axk.load_storage_token(token)
-            token.chmod(0o600)
+            if os.name != "nt":  # Windows has no mode bits; the profile ACL protects the file
+                token.chmod(0o644)
+                with self.assertRaisesRegex(axk.CliError, "chmod 600"):
+                    axk.load_storage_token(token)
+                token.chmod(0o600)
             self.assertEqual(axk.load_storage_token(token), "a" * 64)
             with self.assertRaisesRegex(axk.CliError, "token file"):
                 axk.load_storage_token(Path(tmp, "missing"))
@@ -137,14 +139,36 @@ class Doctor(unittest.TestCase):
             cli, skill = Path(tmp, "axk.py"), Path(tmp, "SKILL.md")
             cli.write_text("cli")
             info = dict(cli=file_digest(cli), skill=None, tools=dict(count=27, schema="abc"),
-                        release=dict(version="0.10.0", min_version="0.2.0", tag="v0.10.0"))
+                        release=dict(version="99.0.0", min_version="98.0.0", tag="v99.0.0"))
             out = versions(info, cli, skill)
             self.assertEqual((out["client"], out["update"]), (axk.VERSION, "required"))
-            self.assertTrue(any("install.py install --tag v0.10.0" in a for a in out["advice"]))
-            info["release"] = dict(version="0.10.0", min_version=axk.VERSION, tag="v0.10.0")
+            self.assertTrue(any("install.py install --tag v99.0.0" in a for a in out["advice"]))
+            info["release"] = dict(version="99.0.0", min_version=axk.VERSION, tag="v99.0.0")
             self.assertEqual(versions(info, cli, skill)["update"], "available")
             info["release"] = dict(version=axk.VERSION, min_version=axk.VERSION, tag="v" + axk.VERSION)
             self.assertIsNone(versions(info, cli, skill)["update"])
+
+
+class Registry(unittest.TestCase):
+    def test_e1_concurrent_registrations_are_all_kept(self):
+        # The project registry lock (flock on Linux/macOS, msvcrt on Windows) serializes writers.
+        import threading
+        from unittest import mock
+
+        import enrollment
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(enrollment, "RULES", Path(tmp, "projects.json")):
+            def add(i):
+                with enrollment.registry() as rules:
+                    rules[f"/p/{i}"] = ["project:x"]
+
+            threads = [threading.Thread(target=add, args=(i,)) for i in range(16)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            with enrollment.registry() as rules:
+                self.assertEqual(sorted(rules), sorted(f"/p/{i}" for i in range(16)))
 
 
 if __name__ == "__main__":

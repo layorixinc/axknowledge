@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""axk client installer (WO-26). Linux, Python 3.10+, standard library only.
+"""axk client installer (WO-26). Linux, macOS and Windows; Python 3.10+, standard library only.
 
-  python3 install.py install --tag v0.1.0 [--mode full|mcp] [--storage-token-file FILE]
+  python3 install.py install --tag v0.2.0 [--mode full|mcp] [--storage-token-file FILE]
   python3 install.py uninstall [--remove-token]
+  (Windows: py install.py ...)
 
 Trust: the release manifest is read from the Git tag on GitHub over HTTPS; the package itself comes
 from the LAN server and must match the manifest's SHA-256. Nothing changes before the plan is shown
@@ -20,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -27,16 +29,24 @@ from pathlib import Path
 
 REPO_RAW = "https://raw.githubusercontent.com/layorixinc/axknowledge/{tag}/client/manifest.json"
 SERVER = "http://192.168.219.105:8742"
-MARKER = "# axk-client launcher (installed by install.py)"
+WINDOWS = os.name == "nt"
+PLATFORM = "windows" if WINDOWS else "macos" if sys.platform == "darwin" else "linux"
+MARKER = "axk-client launcher (installed by install.py)"
 HOME = Path.home()
 DATA = HOME / ".local/share/axk-client"
 STATE = DATA / "installed.json"
-LAUNCHER = HOME / ".local/bin/axk"
+BIN = HOME / ".local/bin"
+LAUNCHER = BIN / ("axk.cmd" if WINDOWS else "axk")
 OMP = HOME / ".omp/agent"
-SKILL_LINK = OMP / "skills/axknowledge"
-EXTENSION_LINK = OMP / "extensions/axknowledge-policy.ts"
+SKILL_DIR = OMP / "skills/axknowledge"
+SKILL_MARK = ".axk-client"
+EXTENSION = OMP / "extensions/axknowledge-policy.ts"
 TOKEN = HOME / ".config/ax/storage-token"
+# Linux/macOS: OMP runs `!` header values as a shell command that reads the private token file.
 TOKEN_HEADER = "!printf 'Bearer %s' \"$(cat \"$HOME/.config/ax/storage-token\")\""
+# Windows: OMP resolves a header value that names an environment variable; the installer sets this
+# per-user variable (HKCU\Environment) instead of relying on a POSIX shell.
+TOKEN_ENV = "AX_STORAGE_AUTHORIZATION"
 
 
 class Stop(Exception):
@@ -44,8 +54,7 @@ class Stop(Exception):
 
 
 def fetch(url, limit=8 * 1024 * 1024):
-    scheme = urllib.parse.urlparse(url).scheme
-    if scheme not in ("https", "http", "file"):
+    if urllib.parse.urlparse(url).scheme not in ("https", "http", "file"):
         raise Stop(f"unsupported URL {url}")
     with urllib.request.urlopen(url, timeout=30) as response:
         data = response.read(limit + 1)
@@ -54,21 +63,25 @@ def fetch(url, limit=8 * 1024 * 1024):
     return data
 
 
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
 def load_state():
-    return json.loads(STATE.read_text()) if STATE.exists() else None
+    return json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else None
 
 
 def mcp_entry(url, token):
     entry = {"type": "http", "url": url}
     if token:
-        entry["headers"] = {"Authorization": TOKEN_HEADER}
+        entry["headers"] = {"Authorization": TOKEN_ENV if WINDOWS else TOKEN_HEADER}
     return entry
 
 
 def read_config(path):
     if not path.exists():
         return {"mcpServers": {}}
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data.get("mcpServers", {}), dict):
         raise Stop(f"{path}: mcpServers is not an object")
     data.setdefault("mcpServers", {})
@@ -80,24 +93,78 @@ def write_config(path, data):
     if path.exists():
         shutil.copy2(path, path.with_name(f"{path.name}.axk-backup-{time.strftime('%Y%m%dT%H%M%S')}"))
     tmp = path.with_name(path.name + ".axk-tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     os.replace(tmp, path)
 
 
-def ours(path, target_prefix):
-    """A link or launcher this installer made (it may change or remove it)."""
-    if path.is_symlink():
-        return str(os.readlink(path)).startswith(str(target_prefix))
-    if path.is_file() and path == LAUNCHER:
-        return MARKER in path.read_text(errors="replace")
+def owned(path, state):
+    """Whether `path` is something this installer put there (so it may replace or remove it)."""
+    if path.is_symlink():  # 0.1.x linked the skill and extension into its release folder
+        return str(os.readlink(path)).startswith(str(DATA))
+    if path == LAUNCHER:
+        return path.is_file() and MARKER in path.read_text(encoding="utf-8", errors="replace")
+    if path == SKILL_DIR:
+        return (path / SKILL_MARK).is_file()
+    if path == EXTENSION:
+        recorded = ((state or {}).get("owned") or {}).get("extension_sha256")
+        return path.is_file() and recorded == sha256(path.read_bytes())
     return False
+
+
+def user_env(name, value=None, delete=False):
+    """Read, set or delete a per-user environment variable (Windows registry, HKCU\\Environment)."""
+    stand_in = os.environ.get("AXK_USER_ENV_FILE")  # tests: a JSON file instead of the registry
+    if stand_in:
+        path = Path(stand_in)
+        values = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if value is None and not delete:
+            return values.get(name)
+        values.pop(name, None) if delete else values.update({name: value})
+        path.write_text(json.dumps(values), encoding="utf-8")
+        return None
+    import ctypes
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+        if value is None and not delete:
+            try:
+                return winreg.QueryValueEx(key, name)[0]
+            except FileNotFoundError:
+                return None
+        if delete:
+            try:
+                winreg.DeleteValue(key, name)
+            except FileNotFoundError:
+                pass
+        else:
+            winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
+    # Tell running programs (Explorer, new terminals) that the environment changed.
+    ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "Environment", 2, 5000, None)
+
+
+def venv_python(folder):
+    return folder / ("Scripts/python.exe" if WINDOWS else "bin/python")
+
+
+def venv_works(python):
+    """Check before changing anything that `python -m venv` can build an environment with pip."""
+    with tempfile.TemporaryDirectory(prefix="axk-venv-check-") as tmp:
+        try:
+            ok = subprocess.run([python, "-m", "venv", str(Path(tmp, "v"))], capture_output=True,
+                                timeout=180).returncode == 0
+        except OSError:
+            ok = False
+    if not ok:
+        raise Stop(f"{python} -m venv does not work here (Debian/Ubuntu: sudo apt install python3-venv), "
+                   "or pass --python with another Python 3.10+")
 
 
 def plan_items(a, manifest, state):
     """What install would change, or Stop when something it must not touch is in the way."""
     items = []
     config = read_config(a.omp_config)
-    entry = mcp_entry(a.mcp_url, a.storage_token_file or (state or {}).get("token"))
+    token = a.storage_token_file or (state or {}).get("token")
+    entry = mcp_entry(a.mcp_url, token)
     current = config["mcpServers"].get("ax")
     if current is None:
         items.append(f"add MCP server 'ax' -> {a.mcp_url} in {a.omp_config} (backup first)")
@@ -106,32 +173,25 @@ def plan_items(a, manifest, state):
     elif current != entry:
         items.append(f"update MCP server 'ax' in {a.omp_config} (backup first)")
     if a.storage_token_file:
-        items.append(f"copy storage token to {TOKEN} (mode 600)")
+        items.append(f"copy storage token to {TOKEN} (private to this user)")
+        if WINDOWS:
+            items.append(f"set the per-user environment variable {TOKEN_ENV} (read by OMP for the header)")
     if a.mode == "full":
         if not a.no_venv:
             venv_works(a.python)
         items.append(f"unpack axk {manifest['version']} into {DATA / 'releases' / manifest['version']}")
         items.append("create a virtualenv and install client/requirements-client.txt" if not a.no_venv
                      else f"use the existing interpreter {a.python}")
-        for path, target in [(LAUNCHER, None), (SKILL_LINK, DATA), (EXTENSION_LINK, DATA)]:
+        for path in (LAUNCHER, SKILL_DIR, EXTENSION):
             if path.exists() or path.is_symlink():
-                if not ours(path, DATA):
+                if not owned(path, state):
                     raise Stop(f"{path} exists and was not installed by this installer; move it away first")
+                items.append(f"update {path}")
             else:
                 items.append(f"create {path}")
+        if str(BIN) not in os.environ.get("PATH", "").split(os.pathsep):
+            items.append(f"note: {BIN} is not on PATH; add it to run 'axk' by name")
     return items
-
-
-def venv_works(python):
-    """Check before changing anything that `python -m venv` can build an environment with pip."""
-    with tempfile.TemporaryDirectory(prefix="axk-venv-check-") as tmp:
-        try:
-            ok = subprocess.run([python, "-m", "venv", tmp + "/v"], capture_output=True, timeout=120).returncode == 0
-        except OSError:
-            ok = False
-    if not ok:
-        raise Stop(f"{python} -m venv does not work here (Debian/Ubuntu: sudo apt install python3-venv), "
-                   "or pass --python with another Python 3.10+")
 
 
 def confirm(items, yes):
@@ -153,7 +213,7 @@ def unpack(zip_data, manifest, target):
             raise Stop("package contents differ from the manifest")
         for name in names:
             data = z.read(name)
-            if hashlib.sha256(data).hexdigest() != manifest["contents"][name]:
+            if sha256(data) != manifest["contents"][name]:
                 raise Stop(f"{name}: SHA-256 differs from the manifest")
             path = target / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -175,7 +235,7 @@ def prepare(a, manifest, zip_data):
         python = a.python
         if not a.no_venv:
             subprocess.run([a.python, "-m", "venv", str(final / "venv")], check=True)
-            python = str(final / "venv/bin/python")
+            python = str(venv_python(final / "venv"))
             subprocess.run([python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
                             "-r", str(final / "client/requirements-client.txt")], check=True)
         check = subprocess.run([python, str(final / "axk.py"), "--version"], capture_output=True, text=True)
@@ -188,62 +248,84 @@ def prepare(a, manifest, zip_data):
         raise
 
 
-def link(path, target):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.is_symlink():
+def write_launcher(python, release):
+    BIN.mkdir(parents=True, exist_ok=True)
+    if WINDOWS:
+        LAUNCHER.write_text(f'@echo off\r\nrem {MARKER}\r\n"{python}" "{release / "axk.py"}" %*\r\n', encoding="utf-8")
+    else:
+        LAUNCHER.write_text(f'#!/bin/sh\n# {MARKER}\nexec "{python}" "{release / "axk.py"}" "$@"\n', encoding="utf-8")
+        LAUNCHER.chmod(0o755)
+
+
+def remove(path):
+    if path.is_symlink() or path.is_file():
         path.unlink()
-    path.symlink_to(target)
+    elif path.is_dir():
+        shutil.rmtree(path)
+
+
+def place_skill_and_extension(release, version):
+    # Copies, not links: Windows creates symlinks only with Developer Mode or as administrator.
+    remove(SKILL_DIR)
+    remove(EXTENSION)
+    shutil.copytree(release / "skills/axknowledge", SKILL_DIR)
+    (SKILL_DIR / SKILL_MARK).write_text(version + "\n", encoding="utf-8")
+    EXTENSION.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(release / "axknowledge-policy.ts", EXTENSION)
+    return sha256(EXTENSION.read_bytes())
+
+
+def store_token(source):
+    value = Path(source).read_text(encoding="utf-8").strip()
+    if len(value) < 32:
+        raise Stop("the token file does not hold a token")
+    TOKEN.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(TOKEN.parent, 0o700)
+    fd = os.open(TOKEN, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(value + "\n")
+    os.chmod(TOKEN, 0o600)
+    if WINDOWS:
+        user_env(TOKEN_ENV, "Bearer " + value)
+    return str(TOKEN)
 
 
 def install(a):
     state = load_state()
-    manifest_raw = fetch(a.manifest_url or REPO_RAW.format(tag=a.tag))
-    manifest = json.loads(manifest_raw)
+    manifest = json.loads(fetch(a.manifest_url or REPO_RAW.format(tag=a.tag)))
     if manifest.get("tag") != a.tag:
         raise Stop(f"manifest is for {manifest.get('tag')}, not {a.tag}")
-    if "linux" not in manifest.get("os", []) or not sys.platform.startswith("linux"):
-        raise Stop("this release supports Linux only; use the MCP-only setup in /mcp.md")
+    if PLATFORM not in manifest.get("os", []):
+        raise Stop(f"release {a.tag} does not support {PLATFORM}; use the MCP-only setup in /mcp.md")
     full = a.mode == "full"
-    if state and state["version"] == manifest["version"] and state["mode"] == a.mode and not a.storage_token_file:
+    same = bool(state) and state["version"] == manifest["version"] and state["mode"] == a.mode
+    if same and not a.storage_token_file:
         print(f"axk {manifest['version']} already installed ({a.mode}); nothing to change")
         return
     zip_data = None
-    if full and not (state and state["version"] == manifest["version"] and state["mode"] == "full"):
+    if full and not same:
         zip_data = fetch(a.server.rstrip("/") + "/client/axk-client.zip")
         expected = manifest["files"]["axk-client.zip"]
-        if (len(zip_data), hashlib.sha256(zip_data).hexdigest()) != (expected["size"], expected["sha256"]):
+        if (len(zip_data), sha256(zip_data)) != (expected["size"], expected["sha256"]):
             raise Stop("downloaded package SHA-256 differs from the GitHub manifest; nothing installed")
     confirm(plan_items(a, manifest, state), a.yes)
 
-    owned = dict((state or {}).get("owned", {}))
-    same = bool(state) and state["version"] == manifest["version"] and state["mode"] == "full"
+    owned_items = dict((state or {}).get("owned") or {})
+    release = Path(state["release"]) if same and state.get("release") else None
     if full and not same:
         (DATA / "releases").mkdir(parents=True, exist_ok=True)
         try:
-            final, python = prepare(a, manifest, zip_data)
+            release, python = prepare(a, manifest, zip_data)
         except BaseException:
             if not state:
                 shutil.rmtree(DATA, ignore_errors=True)  # a first install leaves nothing behind
             raise
-        LAUNCHER.parent.mkdir(parents=True, exist_ok=True)
-        LAUNCHER.write_text(f'#!/bin/sh\n{MARKER}\nexec "{python}" "{DATA}/current/axk.py" "$@"\n')
-        LAUNCHER.chmod(0o755)
-        link(DATA / "current", final)
-        link(SKILL_LINK, DATA / "current/skills/axknowledge")
-        link(EXTENSION_LINK, DATA / "current/axknowledge-policy.ts")
-        owned.update(launcher=str(LAUNCHER), skill=str(SKILL_LINK), extension=str(EXTENSION_LINK))
+        write_launcher(python, release)
+        owned_items.update(launcher=str(LAUNCHER), skill=str(SKILL_DIR), extension=str(EXTENSION),
+                           extension_sha256=place_skill_and_extension(release, manifest["version"]))
     token = (state or {}).get("token")
     if a.storage_token_file:
-        value = Path(a.storage_token_file).read_text().strip()
-        if len(value) < 32:
-            raise Stop("the token file does not hold a token")
-        TOKEN.parent.mkdir(parents=True, exist_ok=True)
-        TOKEN.parent.chmod(0o700)
-        fd = os.open(TOKEN, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(value + "\n")
-        TOKEN.chmod(0o600)
-        token = str(TOKEN)
+        token = store_token(a.storage_token_file)
     config = read_config(a.omp_config)
     entry = mcp_entry(a.mcp_url, token)
     if config["mcpServers"].get("ax") != entry:
@@ -251,9 +333,13 @@ def install(a):
         write_config(a.omp_config, config)
     DATA.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(dict(version=manifest["version"], tag=a.tag, mode=a.mode, token=token,
-                                     mcp=dict(config=str(a.omp_config), entry=entry), owned=owned), indent=1))
-    print(f"installed axk {manifest['version']} ({a.mode}). Reload MCP (OMP: /mcp reload), then call server_info"
-          + (" or run: axk doctor" if full else ""))
+                                     release=str(release) if release else None,
+                                     mcp=dict(config=str(a.omp_config), entry=entry), owned=owned_items),
+                                indent=1), encoding="utf-8")
+    # Older releases stay until uninstall so a manual rollback needs no download.
+    print(f"installed axk {manifest['version']} ({a.mode}). Reload MCP (OMP: /mcp reload"
+          + (", and restart OMP so it sees " + TOKEN_ENV if WINDOWS and a.storage_token_file else "")
+          + "), then call server_info" + (f" or run: {LAUNCHER} doctor" if full else ""))
 
 
 def uninstall(a):
@@ -261,25 +347,26 @@ def uninstall(a):
     if not state:
         print("nothing installed by this installer")
         return
-    items = []
-    for key in ("launcher", "skill", "extension"):
-        path = Path(state["owned"][key]) if key in state.get("owned", {}) else None
-        if path and ours(path, DATA):
-            items.append(path)
+    targets = [p for p in (LAUNCHER, SKILL_DIR, EXTENSION) if owned(p, state)]
     config_path = Path(state["mcp"]["config"])
     config = read_config(config_path)
     drop_entry = config["mcpServers"].get("ax") == state["mcp"]["entry"]
-    plan = [f"remove {p}" for p in items] + [f"remove {DATA}"]
+    plan = [f"remove {p}" for p in targets] + [f"remove {DATA}"]
     if drop_entry:
         plan.append(f"remove MCP server 'ax' from {config_path} (backup first)")
+    env_ours = WINDOWS and state.get("token") and (user_env(TOKEN_ENV) or "").startswith("Bearer ")
+    if env_ours:
+        plan.append(f"remove the per-user environment variable {TOKEN_ENV}")
     if a.remove_token and state.get("token"):
         plan.append(f"remove {state['token']}")
     confirm(plan, a.yes)
-    for path in items:
-        path.unlink()
+    for path in targets:
+        remove(path)
     if drop_entry:
         del config["mcpServers"]["ax"]
         write_config(config_path, config)
+    if env_ours:
+        user_env(TOKEN_ENV, delete=True)
     if a.remove_token and state.get("token"):
         Path(state["token"]).unlink(missing_ok=True)
     shutil.rmtree(DATA)
@@ -290,7 +377,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
     i = sub.add_parser("install")
-    i.add_argument("--tag", required=True, help="release tag, e.g. v0.1.0")
+    i.add_argument("--tag", required=True, help="release tag, e.g. v0.2.0")
     i.add_argument("--mode", choices=["full", "mcp"], default="full")
     i.add_argument("--server", default=SERVER, help="LAN server that hosts /client/* (default %(default)s)")
     i.add_argument("--mcp-url", help="MCP URL for the 'ax' entry (default SERVER/mcp)")

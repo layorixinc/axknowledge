@@ -27,7 +27,7 @@ def resolve(cwd, rules):
 
 
 def scope():
-    return resolve(Path.cwd(), json.loads(RULES.read_text()) if RULES.exists() else {})
+    return resolve(Path.cwd(), json.loads(RULES.read_text(encoding="utf-8")) if RULES.exists() else {})
 
 
 def safe_record(fields):

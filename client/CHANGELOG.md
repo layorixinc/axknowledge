@@ -4,6 +4,14 @@ Install, update and removal: see `/mcp.md` on the server or `client/install.py -
 Recovery: an update that fails its check leaves the previous version active; to go back by hand,
 run `install.py install --tag <older tag>` (the older release is kept until uninstall).
 
+## 0.2.0 (2026-12-26)
+- Windows and macOS: the installer, `axk` and the OMP policy extension run on Linux, macOS and
+  Windows (tested in CI on all three with Python 3.10 and 3.13). Windows gets an `axk.cmd` launcher;
+  the skill and extension are copied (no symlinks). The storage token header uses a per-user
+  environment variable `AX_STORAGE_AUTHORIZATION` on Windows (restart OMP after installing).
+- Updating from 0.1.x replaces its links with copies; uninstall removes both forms.
+- `axk` writes UTF-8 output on Windows consoles; `--output` files are written byte-exact.
+
 ## 0.1.1 (2026-12-26)
 - Installer checks that `python -m venv` works before changing anything (Debian/Ubuntu need
   `python3-venv`, or pass `--python`), and a failed first install leaves no folder behind.

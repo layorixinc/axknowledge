@@ -1,6 +1,7 @@
 """WO-26 installer in a throwaway HOME against a local HTTP server: .venv/bin/python -m unittest test_install
 
-Uses this repository's virtualenv python (--no-venv) so no package download is needed.
+Uses the running python (--no-venv) so no package download is needed. Runs on Linux, macOS and Windows
+(CI: .github/workflows/client.yml); on Windows the per-user environment goes to a file, not the registry.
 """
 
 import functools
@@ -20,6 +21,8 @@ import release
 
 ROOT = Path(__file__).resolve().parent
 INSTALL = ROOT / "client/install.py"
+WINDOWS = os.name == "nt"
+LAUNCHER = ".local/bin/axk.cmd" if WINDOWS else ".local/bin/axk"
 
 
 def make_release(base, version, tamper=None):
@@ -64,6 +67,10 @@ class Installer(unittest.TestCase):
 
     def setUp(self):
         self.home = Path(tempfile.mkdtemp())
+        # USERPROFILE is Path.home() on Windows; the user environment file stands in for HKCU\Environment.
+        self.env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home),
+                        AXK_USER_ENV_FILE=str(self.home.parent / (self.home.name + "-user-env.json")))
+        self.env.pop("KG_URL", None)
         type(self).serving = self.v1
 
     def tearDown(self):
@@ -77,11 +84,14 @@ class Installer(unittest.TestCase):
                         "--no-venv", "--python", sys.executable, "--yes"]
         else:
             command += ["--yes"]
-        env = dict(os.environ, HOME=str(self.home))
-        env.pop("KG_URL", None)
-        proc = subprocess.run(command, env=env, capture_output=True, text=True, timeout=120)
+        proc = subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode == 0, ok, proc.stdout + proc.stderr)
         return proc
+
+    @property
+    def user_env(self):
+        path = Path(self.env["AXK_USER_ENV_FILE"])
+        return json.loads(path.read_text()) if path.exists() else {}
 
     @property
     def mcp(self):
@@ -99,12 +109,12 @@ class Installer(unittest.TestCase):
         self.assertEqual(servers["other"], {"type": "http", "url": "http://x/mcp"})
         self.assertEqual(servers["ax"], {"type": "http", "url": self.server + "/mcp"})
         self.assertTrue(list(config.parent.glob("mcp.json.axk-backup-*")))
-        launcher = self.home / ".local/bin/axk"
+        launcher = self.home / LAUNCHER
         self.assertIn("axk-client launcher", launcher.read_text())
         self.assertTrue((self.home / ".omp/agent/skills/axknowledge/SKILL.md").is_file())
         self.assertTrue((self.home / ".omp/agent/extensions/axknowledge-policy.ts").is_file())
-        out = subprocess.run([str(launcher), "--help"], capture_output=True, text=True, env=dict(os.environ, HOME=str(self.home)))
-        self.assertEqual(out.returncode, 0, out.stderr)
+        out = subprocess.run([str(launcher), "--version"], capture_output=True, text=True, env=self.env)
+        self.assertEqual((out.returncode, out.stdout.strip()), (0, "axk 1.0.0"), out.stderr)
         before = self.snapshot()
         again = self.run_installer("install", "--tag", "v1.0.0")
         self.assertIn("already installed", again.stdout)
@@ -132,11 +142,11 @@ class Installer(unittest.TestCase):
 
     def test_i8_a_python_without_venv_is_refused_before_any_change(self):
         fake = self.home / "python-without-venv"
-        fake.write_text("#!/bin/sh\nexit 1\n")
+        fake.write_text("#!/bin/sh\nexit 1\n")  # on Windows not even runnable: refused the same way
         fake.chmod(0o755)
         command = [sys.executable, str(INSTALL), "install", "--tag", "v1.0.0", "--manifest-url",
                    (self.v1 / "manifest.json").as_uri(), "--server", self.server, "--python", str(fake), "--yes"]
-        proc = subprocess.run(command, env=dict(os.environ, HOME=str(self.home)), capture_output=True, text=True)
+        proc = subprocess.run(command, env=self.env, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 1)
         self.assertIn("python3-venv", proc.stderr)
         self.assertEqual(self.snapshot(), ["python-without-venv"])
@@ -148,7 +158,8 @@ class Installer(unittest.TestCase):
         self.assertIn("check failed", proc.stderr)
         state = json.loads((self.home / ".local/share/axk-client/installed.json").read_text())
         self.assertEqual(state["version"], "1.0.0")
-        self.assertEqual((self.home / ".local/share/axk-client/current").resolve().name, "1.0.0")
+        out = subprocess.run([str(self.home / LAUNCHER), "--version"], capture_output=True, text=True, env=self.env)
+        self.assertEqual(out.stdout.strip(), "axk 1.0.0", out.stderr)
         self.assertFalse((self.home / ".local/share/axk-client/releases/2.0.0").exists())
 
     def test_i6_uninstall_removes_only_what_it_installed(self):
@@ -162,7 +173,8 @@ class Installer(unittest.TestCase):
         mine.mkdir(parents=True)
         self.run_installer("uninstall")
         self.assertEqual(self.mcp["mcpServers"], {})
-        for gone in [".local/bin/axk", ".omp/agent/skills/axknowledge", ".omp/agent/extensions/axknowledge-policy.ts",
+        self.assertEqual(self.user_env, {})
+        for gone in [LAUNCHER, ".omp/agent/skills/axknowledge", ".omp/agent/extensions/axknowledge-policy.ts",
                      ".local/share/axk-client"]:
             self.assertFalse((self.home / gone).exists(), gone)
         self.assertTrue(rules.exists() and mine.exists())
@@ -173,12 +185,65 @@ class Installer(unittest.TestCase):
         token.write_text("t" * 64 + "\n")
         self.run_installer("install", "--tag", "v1.0.0", "--mode", "mcp", "--storage-token-file", str(token))
         stored = self.home / ".config/ax/storage-token"
-        self.assertEqual(stored.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(stored.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(stored.read_text().strip(), "t" * 64)
         header = self.mcp["mcpServers"]["ax"]["headers"]["Authorization"]
-        self.assertTrue(header.startswith("!") and "storage-token" in header and "t" * 64 not in header)
-        self.assertFalse((self.home / ".local/bin/axk").exists())
+        self.assertNotIn("t" * 64, header)
+        if WINDOWS:
+            # OMP reads a header value naming an environment variable from its environment.
+            self.assertEqual(header, "AX_STORAGE_AUTHORIZATION")
+            self.assertEqual(self.user_env, {"AX_STORAGE_AUTHORIZATION": "Bearer " + "t" * 64})
+        else:
+            self.assertEqual(stored.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(stored.parent.stat().st_mode & 0o777, 0o700)
+            self.assertTrue(header.startswith("!") and "storage-token" in header)
+            # The header command OMP runs yields the bearer value.
+            value = subprocess.run(["sh", "-c", header[1:]], capture_output=True, text=True, env=self.env).stdout
+            self.assertEqual(value, "Bearer " + "t" * 64)
+        self.assertFalse((self.home / LAUNCHER).exists())
         self.assertFalse((self.home / ".local/share/axk-client/releases").exists())
+
+    @unittest.skipIf(WINDOWS, "0.1.x was Linux-only")
+    def test_i9_update_from_the_linked_0_1_layout(self):
+        # 0.1.x linked the skill and extension into its release folder; those links are the installer's own.
+        self.run_installer("install", "--tag", "v1.0.0")
+        data = self.home / ".local/share/axk-client"
+        state = json.loads((data / "installed.json").read_text())
+        old = data / "releases/0.1.1"
+        shutil.copytree(data / "releases/1.0.0", old)
+        for path, target in [(".omp/agent/skills/axknowledge", old / "skills/axknowledge"),
+                             (".omp/agent/extensions/axknowledge-policy.ts", old / "axknowledge-policy.ts")]:
+            p = self.home / path
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
+            p.symlink_to(target)
+        state.update(version="0.1.1", tag="v0.1.1", owned={"launcher": "x", "skill": "x", "extension": "x"})
+        (data / "installed.json").write_text(json.dumps(state))
+        self.run_installer("install", "--tag", "v1.0.0")
+        skill = self.home / ".omp/agent/skills/axknowledge"
+        self.assertFalse(skill.is_symlink())
+        self.assertTrue((skill / "SKILL.md").is_file())
+        self.run_installer("uninstall")
+        self.assertFalse(skill.exists() or (self.home / ".omp/agent/extensions/axknowledge-policy.ts").exists())
+
+    @unittest.skipUnless(os.environ.get("AXK_REAL_VENV"), "CI only: creates a virtualenv and downloads packages")
+    def test_i10_real_virtualenv_install(self):
+        command = [sys.executable, str(INSTALL), "install", "--tag", "v1.0.0", "--manifest-url",
+                   (self.v1 / "manifest.json").as_uri(), "--server", self.server, "--yes"]
+        proc = subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=900)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        launcher = str(self.home / LAUNCHER)
+        out = subprocess.run([launcher, "--version"], capture_output=True, text=True, env=self.env)
+        self.assertEqual(out.stdout.strip(), "axk 1.0.0", out.stderr)
+        # The MCP client stack imports and reports an unreachable server as a connection error (exit 3).
+        out = subprocess.run([launcher, "space_list"], capture_output=True, text=True,
+                             env=dict(self.env, KG_URL="http://127.0.0.1:9/mcp", KG_TIMEOUT="5"))
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        self.assertIn("error", json.loads(out.stderr))
+        # Korean text survives the console on every OS.
+        out = subprocess.run([launcher, "storage", "put", "global/n/t", "--kind", "text"], input="한글",
+                             capture_output=True, text=True, encoding="utf-8", env=dict(self.env, KG_URL="http://127.0.0.1:9/mcp"))
+        self.assertNotIn("UnicodeEncodeError", out.stderr)
+        self.run_installer("uninstall")
+        self.assertFalse((self.home / LAUNCHER).exists())
 
 
 if __name__ == "__main__":

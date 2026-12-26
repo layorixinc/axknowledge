@@ -1,39 +1,41 @@
 {
  "contents": {
-  "axk.py": "96bb72ade6b0e9e27ac4f0f5d0a2bf882e04d7d44c58e5962bd2db5a43a365f8",
-  "axknowledge-policy.ts": "35fa9d674de3ec9b25e8bdaaff45d461089759a674c1d9a882be3a13bb545d7c",
+  "axk.py": "98ce87c0efb7c94ad6bb458e0029e212e1187de27d5975327d54da46d181a030",
+  "axknowledge-policy.ts": "01a4b62dfc6367b2b22402a305ebb67ece188125424fa8df85afbbc990d9c64a",
   "client/requirements-client.txt": "3dcf76518b8dbd2e10e5a495fc31a026be14e9f9794099d72bc3230d807deb77",
-  "enrollment.py": "c214b3a674dc51fab7b156c9210293d145342bfd0cfbe13d64e711c752d9075f",
+  "enrollment.py": "850028a3b2e7fbb8ef1f49ebe5c5a5f1594e61410c50c88c1a7c372e1674d865",
   "errors.py": "0bc33efc4fd603dd1d7b02a3f626f20dc7155b59f213cb7389236d993677ee1b",
   "skills/axknowledge/SKILL.md": "3ee5a64f5b551d353d222ba9ff949faf87b9af60c7d34a9bf2854745f72b1933",
   "version.py": "34e67355a84b926af292b3fe38f047a7eaad9b2a6d5bbc7f35d49a59ee8a422a",
-  "workflow.py": "0c783d87d47603cb5318d110452fd8cb1417abbd601f7bb7969c47c94dc4021a"
+  "workflow.py": "63ba59eaf2a7293a2168f3e8ecd7e971e02b4386f25547f7114e1a8a358108f1"
  },
  "files": {
   "CHANGELOG.md": {
-   "sha256": "130402b0e6321fae6cf6af8b12400a4594f82ae0bbbcd83336f5a265ba69ed87",
-   "size": 824
+   "sha256": "41e3162085716a51979b8fbd703dcb9603abe015d7bd3e421936696f426dbdb3",
+   "size": 1403
   },
   "SKILL.md": {
    "sha256": "3ee5a64f5b551d353d222ba9ff949faf87b9af60c7d34a9bf2854745f72b1933",
    "size": 12040
   },
   "axk-client.zip": {
-   "sha256": "2336adbe6423709db7faada8cb76c3cc10c2741b61ca9383978c0d9a171acf49",
-   "size": 23143
+   "sha256": "07fcd5f4a2d174e4f265ebf832de17fb347d6f4a5b16b92f98d8750ea30cbef4",
+   "size": 23681
   },
   "install.py": {
-   "sha256": "97b9868f1ea84cc2e209e660daa935d070b81343f11993753ce2d36f6529ac0f",
-   "size": 14246
+   "sha256": "54699cee8a168a75929d3133a08f92b7bda57b42f688f82445819be96f4c41a3",
+   "size": 18119
   }
  },
  "min_version": "0.1.0",
  "name": "axk-client",
  "os": [
-  "linux"
+  "linux",
+  "macos",
+  "windows"
  ],
  "python": ">=3.10",
  "repository": "https://github.com/layorixinc/axknowledge",
- "tag": "v0.1.1",
- "version": "0.1.1"
+ "tag": "v0.2.0",
+ "version": "0.2.0"
 }

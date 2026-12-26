@@ -55,7 +55,7 @@ def manifest(root, version, tag=None, min_version=None):
         min_version=min_version or version,
         tag=tag or "v" + version,
         repository="https://github.com/layorixinc/axknowledge",
-        os=["linux"],
+        os=["linux", "macos", "windows"],
         python=">=3.10",
         files={name: dict(size=len(data), sha256=sha256(data)) for name, data in sorted(files.items())},
         contents={rel: sha256((root / rel).read_bytes()) for rel in sorted(CLIENT_FILES)},
