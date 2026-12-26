@@ -1,6 +1,6 @@
 # WO-24·25·26 클라이언트 릴리스·독립 `axk`·설치기
 
-상태: 기획 확정 · 설계 확정 · 구현 미착수
+상태: 구현 완료 · 운영 반영 완료 (2026-12-26) · 릴리스 v0.1.0, v0.1.1
 
 근거: [WO-20~27](WO-20-27-unified-mcp.md) WO-24~26, 검토 보완(신뢰 기준은 GitHub 태그), 사용자 승인 2026-12-26("다음 진행해줘").
 
@@ -59,3 +59,21 @@
 | L1 | 라이브 | `axk storage` 일반·관리자 토큰 왕복, `doctor` 매핑 없음·Storage 보고 | dev 서버 |
 | L2 | 라이브 | 실제 가상환경+pip로 새 HOME 설치 → `axk doctor`·검색 → 제거 | dev 서버 |
 | L3 | 라이브 | 서버 `/client/*` 제공과 GitHub 태그 manifest 일치 | 운영 반영 후 |
+
+## 4. 결과 (2026-12-26)
+
+| 시나리오 | 결과 | 근거 |
+|---|---|---|
+| R1·R2 | 통과 | `test_release`: 결정적 zip, manifest 불일치·VERSION 불일치 거절, 변조·링크 파일 검증 실패 |
+| C1·C2 | 통과 | `test_cli`: 값은 파일/표준입력, secret은 `--reveal-secret`+새 `--output`, 토큰 파일 0644 거부. `doctor` 릴리스 비교(필요/가능/최신) |
+| I1-I8 | 통과 | `test_install`(임시 HOME, 로컬 HTTP): 재설치 무변경, 다른 MCP 항목 보존·백업, 다른 `ax` 항목 거절, 변조 zip 무변경, 깨진 업데이트 시 이전 버전 유지, 소유 항목만 제거, MCP 전용+토큰 0600·헤더 명령, venv 불가 Python 사전 거절 |
+| L1·L3(개발) | 통과 | `test_live`: `axk storage` 일반·관리자 토큰 왕복, secret 0600 파일, 틀린 토큰 401, `doctor` 매핑 없음 보고, `/client/*` 해시 일치·경로 탈출 404 |
+| 회귀 | 통과 | `dev.py verify` 종료 0(unittest 178 OK, 브라우저·MCP·인수 시험 PASS) |
+| L2 | 통과 | GitHub `v0.1.1` 태그의 `install.py`(저장소와 동일)를 빈 HOME에서 실행. 시스템 python3(`python3-venv` 없음)은 변경 없이 안내와 함께 거절. uv Python 3.12로 실제 가상환경+pip 설치 → `axk doctor`(최신, 도구 27, Storage ok) → 검색 → `axk storage exists` → 재실행 무변경 → 제거(토큰·설정 파일 보존) |
+| L3(운영) | 통과 | 운영 `/client/manifest.json` = GitHub `v0.1.1` manifest, zip SHA-256 일치, `server_info.release.tag=v0.1.1` |
+
+첫 L2 시도에서 실제 결함을 찾았다: Ubuntu 기본 python3는 `python3-venv` 없이 가상환경을 못 만든다. 0.1.0 설치기는 아무 설정도 바꾸지 않고 실패했지만 빈 폴더를 남겼다. 0.1.1에서 변경 전 사전 점검과 첫 설치 실패 정리를 추가했다(I8).
+
+운영 반영: 배포 파일 직전 배포와 일치, 롤백 사본 `rollback-wo24-20261226T215143.tar.gz`, 운영 폴더에서 `release.py build`(커밋된 manifest와 일치 확인), 재시작. 서버의 `~/.local/bin/axk`는 휴대용 shebang(`/usr/bin/env python3`)으로 바뀐 CLI를 서비스 가상환경으로 실행하는 작은 실행 스크립트로 교체했다.
+
+릴리스 절차: `axk.py`의 `VERSION` 갱신 → `client/CHANGELOG.md` → `release.py manifest --version X [--min-version Y]` → `dev.py verify` → 커밋 → `git tag -a vX` → push(main, 태그) → 운영에 파일 배포 → `release.py build` → 재시작 → 운영 manifest와 GitHub 태그 manifest 비교.

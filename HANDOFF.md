@@ -4,6 +4,8 @@
 > **2026-12-26 이름 변경:** 프로젝트 `axknowledge`, MCP 서버 이름 `ax`(도구는 도메인 접두사: `knowledge_search`, `knowledge_read` …, 클라이언트 표시 `mcp__ax_knowledge_search`; Storage 통합 후 `storage_get` → `mcp__ax_storage_get`), CLI `axk`(구 `kg`), 스킬 `skill://axknowledge`, 개발 폴더 `~/PROJECTS/axknowledge`, 운영 폴더 `~/PROJECTS/axknowledge-service`, 데이터 `~/.local/share/axknowledge`, 백업 `~/.local/share/axknowledge-backups`, systemd `axknowledge*.service/timer`, Git 원격 `git@github.com:layorixinc/axknowledge.git`(공개, 운영 기반 평가 데이터·캡처 제외). `KG_*` 환경 변수, `X-KG-*` 헤더, 그래프 키 `knowledge:v1:`, `.omp/knowledge.json`, 백업 스냅숏 이름 `knowledge-<시각>`은 데이터·통신 계약이라 유지했다. 이전 이름 문서(docs/)는 기록으로 남긴다.
 >
 > **WO-20·21(2026-12-26):** Storage 8개 도구(`storage_*`)가 `ax`(8742 `/mcp`)에 통합됐다. 토큰 없음=지식만, `storage-general-token`=secret 제외 Storage, `storage-admin-token`=전체. 본문 상한 익명 128KB·인증 2MiB. 외부 검색 키는 서버 내부에서 읽는다. [docs/WO-20-21-storage-merge.md](docs/WO-20-21-storage-merge.md)
+>
+> **WO-23~26(2026-12-26):** 연결 시 초기 지침, 리소스 `ax://skill|installation|examples`, `GET /mcp.md`. 클라이언트 릴리스는 GitHub 태그(`v0.1.1`)가 신뢰 기준이고 서버는 `/client/*`로 같은 파일을 제공한다. 독립 `axk`(storage 명령, doctor 릴리스·저장소 점검)와 설치기 `client/install.py`(install/update/uninstall). 8741 서비스는 중지. [docs/WO-24-26-client-release.md](docs/WO-24-26-client-release.md)
 ## 먼저 구분할 것
 
 이 폴더는 다음 에이전트가 수정할 독립 개발본이다. `~/PROJECTS/axknowledge-service`의 KG-38 원본 57개 파일을 복사했다. `upstream.sha256`은 인수 시점의 상대 경로와 SHA-256이다. 새 개발본은 자동 배포되지 않는다. 기존 systemd·CLI·OMP·DB와 LAN 서비스는 이전 경로를 계속 사용한다. 이 폴더는 Git 저장소(`main`, 원격 없음)이며 첫 커밋 `KG-38 인계 기준선`이 인계 시점 상태다. 소스 동기화는 구성하지 않았다. 시작은 README.md, 작업 규칙은 AGENTS.md, 과제별 기획·설계·검증 기록은 `docs/` 참조.
