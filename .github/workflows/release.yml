@@ -5,6 +5,7 @@ name: release
 on:
   push:
     tags: ["v*"]
+    branches: [release-check]  # build and test only; publishing needs a tag
   workflow_dispatch:
 permissions:
   contents: read
@@ -52,8 +53,8 @@ jobs:
         working-directory: .
         run: |
           chmod +x ${{ matrix.asset }} || true
-          test "$(./${{ matrix.asset }} --version)" = "axk ${GITHUB_REF_NAME#v}" || [ "${{ github.event_name }}" = workflow_dispatch ]
           ./${{ matrix.asset }} --version
+          if [ "${{ github.ref_type }}" = tag ]; then test "$(./${{ matrix.asset }} --version)" = "axk ${GITHUB_REF_NAME#v}"; fi
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
