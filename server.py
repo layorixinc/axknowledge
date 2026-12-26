@@ -1,6 +1,13 @@
 import asyncio
 from contextlib import suppress
+import hmac
+from contextvars import ContextVar
+
+from redis.asyncio import Redis
+
 from hybrid import Engine, allowlist
+from provider import Provider
+from storage.storage_mcp import Storage, register as register_storage
 from paging import page, read_part
 import ipaddress
 import json
@@ -55,7 +62,36 @@ data_dir.mkdir(exist_ok=True, mode=0o700)
 policy = data_dir / "external-spaces.json"
 # WO-16: ["*"] allows external search in every space; the set is filled at startup and on create.
 external, everything = allowlist(json.loads(policy.read_text()) if policy.exists() else [])
-engine = Engine(store, data_dir, external)
+# WO-20: the storage objects live in the same Redis/FalkorDB as the graphs (same key layout as 8741).
+storage = Storage(Redis(host="127.0.0.1", port=int(os.getenv("KG_DB_PORT", "16379")), socket_timeout=5))
+
+
+def load_tokens(folder):
+    """WO-21: storage tokens by grade, read once at startup. A missing or weak file closes that
+    grade; equal tokens close both. Values never leave this process."""
+    tokens = {}
+    for name in ("admin", "general"):
+        try:
+            value = (folder / f"storage-{name}-token").read_bytes().strip()
+        except OSError:
+            continue
+        if len(value) >= 32 and re.fullmatch(rb"[!-~]+", value):
+            tokens[name] = value
+    if len(set(tokens.values())) < len(tokens):
+        return {}
+    return tokens
+
+
+TOKENS = load_tokens(data_dir)
+grade = ContextVar("grade", default=None)  # None (anonymous), "general" or "admin" for this request
+
+
+def credential():
+    """The external search key, read in-process (no HTTP to this or the 8741 server)."""
+    return storage.secret("global/secret/OPENROUTER_API_KEY")
+
+
+engine = Engine(store, data_dir, external, provider=Provider(credential=credential))
 DEFAULT_MODE = "auto"  # WO-16
 admission = Admission()
 writers = defaultdict(asyncio.Lock)
@@ -240,7 +276,7 @@ async def knowledge_audit(space: str, limit: int = 50, offset: int = 0) -> list[
 # WO-17: digests computed once at startup let clients tell stale CLI, skill or tool lists apart.
 CODE = Path(__file__).resolve().parent
 BUILD = dict(
-    code=digest([*CODE.glob("*.py"), CODE / "vocabulary.json"]),
+    code=digest([*CODE.glob("*.py"), *CODE.glob("storage/*.py"), CODE / "vocabulary.json"]),
     cli=file_digest(CODE / "axk.py"),
     skill=file_digest(CODE / "skills/axknowledge/SKILL.md") if (CODE / "skills/axknowledge/SKILL.md").exists() else None,
     started=datetime.now(UTC).isoformat(timespec="seconds"),
@@ -256,7 +292,11 @@ async def server_info() -> dict[str, object]:
         **BUILD,
         tools=dict(count=len(tools), schema=schema_digest(tools)),
         search=dict(default_mode=DEFAULT_MODE, external="all" if everything else sorted(external)),
+        storage={g: g in TOKENS for g in ("admin", "general")},
     )
+
+
+register_storage(tool, storage, grade.get)
 
 
 @tool
@@ -313,9 +353,47 @@ studio = Studio(store, engine, {
 authority = f"{HOST}:{int(os.getenv('KG_PORT', '8742'))}".encode()
 
 
+# WO-21: anonymous requests keep the knowledge cap; a storage token allows one 1 MiB object
+# (base64 plus JSON) per request.
+ANONYMOUS_BODY, STORAGE_BODY = 131072, 2 * 1024 * 1024
 app = server.streamable_http_app(
-    stateless_http=True, json_response=True, host=HOST, max_request_body_size=131072
+    stateless_http=True, json_response=True, host=HOST, max_request_body_size=STORAGE_BODY
 )
+
+
+def caller(raw_headers):
+    """The storage grade of an /mcp request: None without Authorization, False when the header is
+    present but not exactly one valid 'Bearer <token>'."""
+    values = [v for k, v in raw_headers if k == b"authorization"]
+    if not values:
+        return None
+    if len(values) > 1 or not values[0].startswith(b"Bearer "):
+        return False
+    offered = values[0][7:]
+    for name, value in TOKENS.items():
+        if hmac.compare_digest(offered, value):
+            return name
+    return False
+
+
+async def buffered(receive, cap):
+    """Read the whole request body up to `cap` bytes; returns a replaying receive, or None if larger."""
+    messages, size = [], 0
+    while True:
+        message = await receive()
+        messages.append(message)
+        if message["type"] != "http.request":
+            break
+        size += len(message.get("body", b""))
+        if size > cap:
+            return None
+        if not message.get("more_body"):
+            break
+
+    async def replay():
+        return messages.pop(0) if messages else await receive()
+
+    return replay
 
 
 async def guarded(scope, receive, send):
@@ -332,6 +410,7 @@ async def guarded(scope, receive, send):
                 await worker
             await asyncio.gather(*commits, return_exceptions=True)
             await engine.close()
+            await storage.db.aclose()
     headers = dict(scope["headers"])
     client = ipaddress.ip_address(scope["client"][0])
     path = scope["path"]
@@ -339,9 +418,17 @@ async def guarded(scope, receive, send):
     if client not in LAN:
         return await deny(scope, receive, send)
     handler, gate = app, admission
+    level = None
     if path == "/mcp":
         if b"origin" in headers:
             return await deny(scope, receive, send)
+        level = caller(scope["headers"])
+        if level is False:
+            return await Response(status_code=401)(scope, receive, send)
+        replay = await buffered(receive, STORAGE_BODY if level else ANONYMOUS_BODY)
+        if replay is None:
+            return await Response(status_code=413)(scope, receive, send)
+        receive = replay
     else:
         if headers.get(b"host") != authority:
             return await deny(scope, receive, send)
@@ -363,12 +450,14 @@ async def guarded(scope, receive, send):
             return await Response(status_code=400)(scope, receive, send)
         labels[field] = raw.decode("ascii")
     identity = actor.set(dict(ip=str(client), **labels))
+    level_token = grade.set(level)
     try:
         async with gate.slot():
             return await handler(scope, receive, send)
     except Busy:
         return await Response(status_code=429, headers={"Retry-After": "1"})(scope, receive, send)
     finally:
+        grade.reset(level_token)
         actor.reset(identity)
 
 

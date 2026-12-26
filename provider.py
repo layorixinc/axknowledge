@@ -1,4 +1,4 @@
-import asyncio, json, re
+import asyncio, json, os, re
 from pathlib import Path
 import httpx2 as httpx
 from mcp import ClientSession
@@ -22,17 +22,16 @@ def compact(d):
 
 
 async def credential():
-    t = (
-        (Path.home() / ".local/share/gamestudio-graphiti/storage-token")
-        .read_text()
-        .strip()
-    )
+    """For standalone scripts (bench_*): read the key through the ax MCP server with the
+    administrator storage token. The server itself reads it in-process (WO-20)."""
+    home = Path(os.getenv("KG_HOME", Path.home() / ".local/share/axknowledge"))
+    t = (home / "storage-admin-token").read_text().strip()
     async with httpx.AsyncClient(
         trust_env=False, headers={"Authorization": "Bearer " + t}
     ) as c:
         async with (
             streamable_http_client(
-                "http://192.168.219.105:8741/storage", http_client=c
+                os.getenv("KG_URL", "http://192.168.219.105:8742/mcp"), http_client=c
             ) as (r, w),
             ClientSession(r, w) as s,
         ):
@@ -72,7 +71,9 @@ class Unavailable(Exception):
 
 
 class Provider:
-    def __init__(self):
+    def __init__(self, credential=None):
+        # WO-20: the server injects an in-process reader of the key; scripts use `credential()`.
+        self.credential = credential
         self.client = None
         self.pause_until = 0
         self.key_lock = asyncio.Lock()
@@ -88,7 +89,7 @@ class Provider:
                     if time.monotonic() < self.pause_until:
                         raise Unavailable()
                     if self.client is None:
-                        key = await credential()
+                        key = await (self.credential or credential)()
                         self.client = httpx.AsyncClient(
                             trust_env=False,
                             timeout=8,

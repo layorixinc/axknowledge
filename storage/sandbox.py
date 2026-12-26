@@ -17,12 +17,15 @@ from starlette.responses import Response
 
 from backup import ephemeral
 from dev import HOST, IMAGE
-from .storage_mcp import register
+from mcp.server.mcpserver import MCPServer
+
+from .storage_mcp import Storage, register
 
 
 def application(db, token, host=HOST, network=ipaddress.ip_network(HOST)):
     auth = b"Bearer " + token.encode()
-    server = register(db)
+    server = MCPServer('ax-storage-sandbox')
+    register(server.tool(), Storage(db))
     app = server.streamable_http_app(
         streamable_http_path="/storage",
         stateless_http=True,

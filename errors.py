@@ -21,6 +21,14 @@ class Deleted(ValueError):
     pass
 
 
+class AuthRequired(ValueError):
+    """WO-21: a storage tool called without a storage token."""
+
+
+class Forbidden(ValueError):
+    """WO-21: the caller's storage token does not cover this path (secret paths need the admin token)."""
+
+
 CODES = [
     (Conflict, "REVISION_CONFLICT", False,
      "Read the current record with knowledge_read, compare it with your change, and repeat only if "
@@ -29,6 +37,12 @@ CODES = [
      "Check the space and id, or search again. Do not create a replacement record automatically."),
     (Deleted, "DELETED", False,
      "Inspect knowledge_history; use knowledge_restore only if restoring is intended."),
+    (AuthRequired, "AUTH_REQUIRED", False,
+     "Storage tools need a storage token from the administrator in the Authorization header of the MCP "
+     "connection. Do not retry without one; knowledge tools work without it."),
+    (Forbidden, "FORBIDDEN", False,
+     "This token does not cover the path (secret/ needs the administrator token). Do not retry or "
+     "look for another token; ask the user."),
     (Overloaded, "OVERLOADED", True, "Wait about one second and retry once; if it persists, stop and report."),
     (ValueError, "INVALID_ARGUMENT", False,
      "Fix the arguments as the message says; retrying the same arguments fails again."),

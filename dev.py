@@ -3,6 +3,7 @@
 import argparse
 import ipaddress
 import os
+import secrets
 import signal
 import socket
 import subprocess
@@ -69,6 +70,13 @@ def sandbox(home, command, lan=None):
             from seed_demo import seed
 
             seed(knowledge(dbport))
+        # WO-21: disposable storage tokens next to the server's data (paths printed, never values).
+        data = Path(os.environ["KG_HOME"]) / f"db-{dbport}"
+        data.mkdir(mode=0o700, exist_ok=True)
+        tokens = {grade: data / f"storage-{grade}-token" for grade in ("admin", "general")}
+        for path in tokens.values():
+            path.touch(mode=0o600)
+            path.write_text(secrets.token_hex(32))
         proc = subprocess.Popen([sys.executable, "-B", "server.py"])
         try:
             for _ in range(150):
@@ -82,7 +90,8 @@ def sandbox(home, command, lan=None):
             else:
                 raise RuntimeError("Sandbox server startup timed out")
             if command == "serve":
-                print(f"{url}/  |  dev sandbox ready (no auth)", flush=True)
+                print(f"{url}/  |  dev sandbox ready (knowledge: no auth; storage tokens: "
+                      f"{tokens['admin']} {tokens['general']})", flush=True)
                 if proc.wait():
                     raise RuntimeError("Sandbox stopped unexpectedly")
             else:
@@ -98,6 +107,7 @@ def sandbox(home, command, lan=None):
                     "test_segments",
                     "test_segments_db",
                     "test_search",
+                "test_storage",
                     "test_search_rank",
         "test_search_norm",
                     "test_relations",

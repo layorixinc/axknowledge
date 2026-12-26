@@ -1,6 +1,7 @@
 """Run against a disposable server only, with KG_TEST_URL on loopback."""
 
 import asyncio
+import base64
 import json
 import os
 import subprocess
@@ -16,8 +17,16 @@ SEARCH_META = {"score", "matched", "unmatched", "space_role", "excerpt"}
 assert URL.startswith("http://127.0.0.1:")
 
 
+DATA = Path(os.environ["KG_HOME"]) / ("db-" + os.environ["KG_DB_PORT"])
+
+
+def token(grade):
+    return (DATA / f"storage-{grade}-token").read_text().strip()
+
+
 async def exercise(fn, **extra):
-    """KG-42: no credentials; any Authorization header is ignored."""
+    """KG-42: knowledge needs no credentials. WO-21: a valid storage token in Authorization opens the
+    storage tools; any other Authorization value is refused with HTTP 401."""
     headers = {"X-KG-Client": "test-pc", "X-KG-Agent": "test-agent", **extra}
     async with httpx.AsyncClient(
         headers=headers, trust_env=False, base_url=URL
@@ -290,6 +299,76 @@ async def open_access(call):
     await call("knowledge_suggest_links", space="gamestudio", id=q["id"], limit=21, fail=True)
 
 
+async def storage_anonymous(call):
+    # L1: without a token the storage tools refuse before looking at the path; knowledge works.
+    for tool, args in [("storage_put", dict(path="global/notes/a", value="v")),
+                       ("storage_get", dict(path="global/notes/a")), ("storage_info", dict(path="x")),
+                       ("storage_exists", dict(path="global/notes/a")), ("storage_list", {}),
+                       ("storage_copy", dict(source="global/notes/a", destination="global/notes/b")),
+                       ("storage_move", dict(source="global/notes/a", destination="global/notes/b")),
+                       ("storage_delete", dict(path="global/notes/a"))]:
+        e = await call(tool, fail=True, **args)
+        assert (e["code"], e["retryable"]) == ("AUTH_REQUIRED", False), e
+    assert "gamestudio" in await call("space_list")
+    # L6: one server, 27 tools; the storage configuration is reported without values.
+    info = await call("server_info", raw=True)
+    assert info["tools"]["count"] == 27 and info["storage"] == dict(admin=True, general=True), info
+
+
+async def storage_general(call):
+    # L3: ordinary objects round-trip; every secret path is refused and hidden from listings.
+    put = await call("storage_put", path="projects/demo/metrics/run-01", value={"평균": 1.5}, kind="json", raw=True)
+    assert put["kind"] == "json"
+    got = await call("storage_get", path="projects/demo/metrics/run-01", raw=True)
+    assert got["value"] == {"평균": 1.5}
+    blob = base64.b64encode(bytes(range(256))).decode()
+    await call("storage_put", path="global/blob/b", value=blob, kind="binary", raw=True)
+    assert (await call("storage_get", path="global/blob/b", raw=True))["value"] == blob
+    for tool, args in [("storage_put", dict(path="global/secret/G", value="v")),
+                       ("storage_get", dict(path="global/secret/A", reveal_secret=True)),
+                       ("storage_info", dict(path="global/secret/A")),
+                       ("storage_exists", dict(path="global/secret/A")),
+                       ("storage_delete", dict(path="global/secret/A")),
+                       ("storage_list", dict(prefix="global/secret")),
+                       ("storage_copy", dict(source="global/secret/A", destination="global/secret/B"))]:
+        e = await call(tool, fail=True, **args)
+        assert e["code"] == "FORBIDDEN", e
+    paths = (await call("storage_list", raw=True))["paths"]
+    assert "global/blob/b" in paths and not any("/secret/" in p for p in paths), paths
+
+
+async def storage_admin(call):
+    # L4: secrets need the administrator token and an explicit reveal.
+    await call("storage_put", path="global/secret/A", value="synthetic-secret", raw=True)
+    e = await call("storage_get", path="global/secret/A", fail=True)
+    assert e["code"] == "INVALID_ARGUMENT" and "reveal_secret" in e["message"], e
+    assert (await call("storage_get", path="global/secret/A", reveal_secret=True, raw=True))["value"] == "synthetic-secret"
+    assert "global/secret/A" in (await call("storage_list", raw=True))["paths"]
+    # L5: one object of exactly 1 MiB passes the 2 MiB request cap; one byte more is refused.
+    exact = base64.b64encode(b"x" * (1024 * 1024)).decode()
+    await call("storage_put", path="global/blob/max", value=exact, kind="binary", raw=True)
+    over = base64.b64encode(b"x" * (1024 * 1024 + 1)).decode()
+    e = await call("storage_put", path="global/blob/over", value=over, kind="binary", fail=True)
+    assert "1 MiB" in e["message"], e
+
+
+async def storage_http():
+    # L2 and L5 at the HTTP level: bad credentials never fall back to anonymous access.
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+    head = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+    async with httpx.AsyncClient(trust_env=False) as client:
+        for auth in ["Bearer wrong", "Basic " + token("admin"), token("admin"), "Bearer x"]:
+            r = await client.post(URL, json=body, headers={**head, "Authorization": auth})
+            assert r.status_code == 401, (auth[:8], r.status_code)
+        twice = [*head.items(), ("Authorization", "Bearer " + token("admin")),
+                 ("Authorization", "Bearer " + token("admin"))]
+        assert (await client.post(URL, json=body, headers=httpx.Headers(twice))).status_code == 401
+        big = dict(body, params={"pad": "x" * 140_000})
+        assert (await client.post(URL, json=big, headers=head)).status_code == 413
+        ok = await client.post(URL, json=body, headers={**head, "Authorization": "Bearer " + token("general")})
+        assert ok.status_code == 200 and len(ok.json()["result"]["tools"]) == 27
+
+
 async def main():
     async with httpx.AsyncClient(trust_env=False) as client:
         assert (
@@ -297,12 +376,17 @@ async def main():
         ).status_code == 403
     await exercise(lifecycle)
     await exercise(decisions)
-    await exercise(open_access, Authorization="Bearer ignored-by-kg42")
+    await exercise(open_access)
+    await exercise(storage_anonymous)
+    await exercise(storage_admin, Authorization="Bearer " + token("admin"))
+    await exercise(storage_general, Authorization="Bearer " + token("general"))
+    await storage_http()
     await exercise(errors)
     await exercise(bulk)
     print(
         "Decisions, revisions, audit, isolation, stale writes, links, Korean search, open LAN access"
-        " and actionable errors OK"
+        " and actionable errors OK; storage: anonymous refused, general without secrets, admin with"
+        " reveal, bad credentials 401, body caps"
     )
 
 
