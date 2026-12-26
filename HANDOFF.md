@@ -1,5 +1,7 @@
 # axknowledge 인수인계 · KG-41 기준 (KG-38 인계 + 개발본 진행)
 
+
+> **2026-12-26 이름 변경:** 프로젝트·MCP 서버 `axknowledge`(도구 이름 접두사 없음: `search`, `read`, `remember` …), CLI `axk`(구 `kg`), 스킬 `skill://axknowledge`, 개발 폴더 `~/PROJECTS/axknowledge`, 운영 폴더 `~/PROJECTS/axknowledge-service`, 데이터 `~/.local/share/axknowledge`, 백업 `~/.local/share/axknowledge-backups`, systemd `axknowledge*.service/timer`, Git 원격 `git@github.com:layorixinc/axknowledge.git`. `KG_*` 환경 변수, `X-KG-*` 헤더, 그래프 키 `knowledge:v1:`, `.omp/knowledge.json`, 백업 스냅숏 이름 `knowledge-<시각>`은 데이터·통신 계약이라 유지했다. 이전 이름 문서(docs/)는 기록으로 남긴다.
 ## 먼저 구분할 것
 
 이 폴더는 다음 에이전트가 수정할 독립 개발본이다. `~/PROJECTS/axknowledge-service`의 KG-38 원본 57개 파일을 복사했다. `upstream.sha256`은 인수 시점의 상대 경로와 SHA-256이다. 새 개발본은 자동 배포되지 않는다. 기존 systemd·CLI·OMP·DB와 LAN 서비스는 이전 경로를 계속 사용한다. 이 폴더는 Git 저장소(`main`, 원격 없음)이며 첫 커밋 `KG-38 인계 기준선`이 인계 시점 상태다. 소스 동기화는 구성하지 않았다. 시작은 README.md, 작업 규칙은 AGENTS.md, 과제별 기획·설계·검증 기록은 `docs/` 참조.

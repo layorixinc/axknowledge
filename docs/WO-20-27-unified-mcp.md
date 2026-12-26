@@ -105,3 +105,10 @@ Git 한 저장소에서 클라이언트 산출물만 빌드한다. 서버 작업
 | 배포 | 설치 2회, 기존 MCP 설정 보존, 변조 릴리스 거절, 업데이트 실패 후 복구, 제거 후 다른 도구 정상 |
 
 **제출물:** 단계별 변경 파일과 실행 명령·결과, 시험 OS와 클라이언트 버전, 익명/인증 권한표, 복원 대조 결과, 남은 구 주소 소비자, 배포·롤백 절차. 개발 통과·LAN 실증·운영 반영·구 서비스 종료를 각각 구분하고 미검증 항목은 완료로 표기하지 않는다.
+
+## 이름 변경 운영 반영 (2026-12-26, 사용자 승인)
+
+- 백업 `knowledge-20261226T114227861554Z` 격리 복구 검증 후 진행. 롤백 사본 `~/.local/share/axknowledge-backups/rollback-rename-20261226T204259.tar.gz`(이전 파일·유닛·dist), OMP 설정 사본 `omp-mcp-20261226T204259.json`.
+- 기존 유닛 중지·해제 → 폴더 이동(`~/PROJECTS/knowledge-service`→`axknowledge-service`, 데이터·백업 폴더) → 코드 배포·웹 빌드·운영 폴더 단위 테스트 OK → `axknowledge*` 유닛 연결·시작, 타이머 재개.
+- `~/.local/bin/kg` 제거, `~/.local/bin/axk` 연결. OMP 전역 MCP 이름 `knowledge`→`axknowledge`, 스킬·정책 확장 링크 교체. gamestudio `bin/studio.ts`(Studio 생성 시 `axk init`)와 `energyblast/AGENTS.md` 안내 갱신.
+- 점검: 서비스 active, 웹 200, MCP `serverInfo.name=axknowledge`, 도구 19개(접두사 없음), 백업·증분 수동 실행 성공(증분 변경 0), energyblast `axk doctor` 최신·`axk recall` 프로젝트 결정 1위.
