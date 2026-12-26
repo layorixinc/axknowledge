@@ -1,6 +1,6 @@
 # WO-29 단일 실행 파일 axk (Rust)
 
-상태: 기획 확정 · 에셋 없음 · 설계 확정 · 구현 미착수 · 라이브 검증 미착수
+상태: 구현 완료 · CI 3-OS 통과 · 운영 반영 완료 (2026-12-27) · 릴리스 v0.3.0 (GitHub Release)
 근거: 사용자 결정 2026-12-27("진행해줘. 둘 다 유지할게. 코드 서명은 생략").
 
 ## 1. 기획
@@ -79,3 +79,17 @@ GitHub Release(HTTPS)가 기준이다. CI가 태그 커밋에서 빌드해 올�
 | U1 | 통합 | update: 해시 불일치면 기존 유지, 일치면 교체 후 버전 변경 | 로컬 파일 URL로 시험 |
 | L1 | 라이브 | 개발 서버에서 Python·Rust 같은 명령 출력 대조(쓰기 포함) | 일치 |
 | L2 | 라이브 | GitHub Release 실행 파일로 빈 HOME 설치·doctor·검색·storage·제거 | 성공 |
+
+## 4. 결과 (2026-12-27)
+| 시나리오 | 결과 | 근거 |
+|---|---|---|
+| R1-R5, M1 | 통과 | `cargo test`: 단위 8, 모의 MCP 서버 통합 16(인자 규칙, 도구 오류 본문, JSON-RPC 오류, 401/403/307/연결 실패, SSE, 한글, 스키마 옵션, storage 규칙, scope·init, doctor) |
+| I1-I6, U1 | 통과 | `cargo test`: 설치 2회 무변경·다른 설정 보존, 다른 `ax` 중지, Python 설치본 있으면 중지, 남의 파일 중지, 제거(실행 중 자신 포함), MCP 전용+토큰, self-update 해시 불일치 유지·일치 교체 |
+| CI | 통과 | `client.yml` rust: ubuntu, windows, macos-latest(arm64), macos-15-intel. 정책 확장이 실제 실행 파일로 프로젝트 범위를 읽음 |
+| 릴리스 | 통과 | `release.yml`: Linux 정적(musl), macOS universal(lipo), Windows 정적 CRT. 각 OS 테스트 후 GitHub Release v0.3.0 + `SHA256SUMS` |
+| L1 | 통과 | `dev.py verify`(종료 0, Python 183 tests): `test_live.rust_parity`가 쓰기·읽기·스키마 도구·call·이력·이웃·검색 2종·tools·충돌 오류·없는 도구·없는 기록·storage 4종·secret 거절 2종에서 Python과 출력·종료 코드 일치 |
+| L2 | 통과 | 이 PC의 빈 HOME에서 GitHub Release의 Linux 파일을 받아 `SHA256SUMS` 대조 → `install --storage-token-file` → `doctor`(rust, 최신, 도구 27, 스킬 최신, storage ok) → 운영 검색 → storage exists → secret 거절(파일 미생성) → `self-update`(같은 버전 무변경, `--force`는 GitHub에서 받아 교체) → `uninstall`(토큰·설정 백업만 남음) |
+
+운영 반영: 백업 후 롤백 사본 `rollback-wo29-20261227T012944.tar.gz`, Python 클라이언트 0.3.0과 안내(`/mcp.md` 4번 실행 파일 설치)를 배포, `server_info.release.tag` = `v0.3.0`.
+
+미검증: 실제 Windows·macOS PC에서의 첫 실행 경고(SmartScreen·Gatekeeper) 처리와 OMP 재시작 후 환경 변수 헤더 적용. 사용자 시험(WO-27)에서 확인한다.
