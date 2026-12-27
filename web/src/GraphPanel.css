@@ -156,3 +156,31 @@
   font-size: 12px;
   color: #b3261e;
 }
+
+/* KG-44: what the last tapped node or edge is, with its ids. */
+.gp-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: #172c39;
+  border-bottom: 1px solid #dce5e9;
+  min-height: 20px;
+}
+.gp-info code {
+  font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: #f3f6f7;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.gp-info .gp-role-object {
+  color: #b5651d;
+  font-weight: 600;
+}
+.gp-info button {
+  font-size: 12px;
+  padding: 1px 8px;
+}

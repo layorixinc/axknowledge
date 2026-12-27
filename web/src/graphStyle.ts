@@ -13,12 +13,15 @@ export const COLOR = {
   tealTint: "#e6f3f1",
   selected: "#c77d00",
   deleted: "#b3392f",
+  /** KG-44: membership where the record names the entity as its target (it refers to the entity). */
+  object: "#b5651d",
 } as const;
 
 /**
  * Node classes: claim | entity, plus root, expanded, more (expanded with unloaded pages),
  * selected, unknown (summary not loaded), deleted (root no longer active).
- * Edge classes: link (explicit directed LINK) | member (claim uses entity).
+ * Edge classes: link (explicit directed LINK) | member (claim uses entity), with the claim's role
+ * subject | object | both (KG-44); object memberships point at the entity, the way a reference does.
  */
 export const GRAPH_STYLE: cytoscape.StylesheetJson = [
   {
@@ -111,5 +114,15 @@ export const GRAPH_STYLE: cytoscape.StylesheetJson = [
       width: 2,
     },
   },
-  { selector: "edge.member", style: { "line-style": "dashed" } },
+  { selector: "edge.member", style: { "line-style": "dashed", "font-size": "8px" } },
+  {
+    selector: "edge.member.object, edge.member.both",
+    style: {
+      "line-color": COLOR.object,
+      "target-arrow-color": COLOR.object,
+      "target-arrow-shape": "vee",
+      color: COLOR.object,
+    },
+  },
+  { selector: "edge.picked", style: { width: 3, "line-color": COLOR.selected, "target-arrow-color": COLOR.selected } },
 ];

@@ -40,19 +40,21 @@ function NodeSwatch({ s }: { s: Swatch }) {
   );
 }
 
-function EdgeSwatch({ dashed }: { dashed?: boolean }) {
+function EdgeSwatch({ dashed, color }: { dashed?: boolean; color?: string }) {
+  const stroke = color ?? (dashed ? COLOR.line : COLOR.teal);
+  const arrow = !dashed || color;
   return (
     <svg width="26" height="14" viewBox="0 0 26 14" aria-hidden="true">
       <line
         x1="1"
         y1="7"
-        x2={dashed ? 25 : 19}
+        x2={arrow ? 19 : 25}
         y2="7"
-        stroke={dashed ? COLOR.line : COLOR.teal}
+        stroke={stroke}
         strokeWidth="2"
         strokeDasharray={dashed ? "4 3" : undefined}
       />
-      {!dashed && <path d="M18 2.5L25 7L18 11.5Z" fill={COLOR.teal} />}
+      {arrow && <path d="M18 2.5L25 7L18 11.5Z" fill={stroke} />}
     </svg>
   );
 }
@@ -72,7 +74,11 @@ export default function GraphLegend() {
       </li>
       <li>
         <EdgeSwatch dashed />
-        엔티티 공유
+        엔티티 소속(주체)
+      </li>
+      <li>
+        <EdgeSwatch dashed color={COLOR.object} />
+        엔티티 소속(대상 = 참조)
       </li>
     </ul>
   );

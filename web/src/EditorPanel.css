@@ -257,3 +257,14 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* KG-44: full record id with a copy button. */
+.ep-id {
+  font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #172c39;
+  user-select: all;
+}
+.ep-copy {
+  font-size: 12px;
+  padding: 1px 8px;
+}
