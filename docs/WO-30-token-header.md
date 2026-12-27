@@ -1,6 +1,6 @@
 # WO-30 저장소 토큰을 MCP 설정의 헤더 명령으로 통일 (Windows 환경 변수 제거)
 
-상태: 기획 확정 · 에셋 없음 · 설계 확정 · 구현 완료 · 라이브 검증 진행 중
+상태: 기획 확정 · 에셋 없음 · 설계 확정 · 구현 완료 · 라이브 검증 완료(L1, L2는 사용자 Windows PC) · 릴리스 v0.3.1 · 운영 반영 완료 (2026-12-28)
 
 근거: 사용자 결정 2026-12-27("토큰 주입 방식을 env에서 omp mcp 설정에 넣는 방식으로 변경", 검토 결과 B안 "그래 진행해줘").
 
@@ -76,3 +76,19 @@
 - C1이 Windows에서 실패하면(brush가 `C:/` 경로를 못 읽음 등) 구현을 멈추고 결과와 함께 대안을 다시 보고한다.
   - 사전 확인(2026-12-27, 임시 브랜치 `wo30-probe` CI 52125959782): ubuntu·macos-15-intel·windows-latest 모두 통과. Windows에서 `D:/a/_temp/home with space/.config/ax/storage-token`(드라이브 문자·공백)을 읽어 `Bearer <가짜 토큰>`을 냈다. `pi-natives`는 `import.meta.dir`을 써서 Bun에서만 로드된다(OMP와 같음).
 - 업데이트 중 설정 쓰기 실패: 기존처럼 백업 후 원자적 쓰기. 환경 변수 삭제는 설정을 쓴 뒤에 한다(헤더가 아직 환경 변수를 가리키는 동안 값이 사라지지 않도록).
+
+## 4. 결과 (2026-12-28)
+
+| 시나리오 | 결과 | 근거 |
+|---|---|---|
+| H1·H2·D1 (Rust·Python) | 통과 | `rust/src/install.rs`, `rust/src/doctor.rs` 단위, `test_install.test_h1_h2_header_and_client_agree`(두 설치기 같은 문자열), `test_cli.Header` |
+| I6/I7·M1-M3 (Rust·Python) | 통과 | `rust/tests/install.rs`, `test_install.py`. 모든 OS에서 대체 파일로 환경 변수 정리 시험 |
+| 자동 검증 | 통과 | `cargo test` 37개, `dev.py verify` 종료 0(unittest 192, CI 전용 1 skip, 브라우저·MCP·Rust 대조 PASS) |
+| C1 CI | 통과(arm64 Mac 제외) | `client` 52126991720: ubuntu·windows·macos-15-intel의 Rust 작업에서 실제 `axk install`이 쓴 헤더를 brush로 실행(공백 홈). macos-latest(arm64)는 러너 미할당으로 취소 |
+| 릴리스 | v0.3.1 | 첫 실행은 macOS 빌드가 러너를 20분 받지 못해 취소, 태그 재푸시로 게시(파일 4개) |
+| L1 라이브 | 통과 | 빈 HOME(공백 포함)에 GitHub v0.3.0 설치+일반 토큰 → `axk self-update` → 0.3.1, 헤더가 `$HOME` 형식에서 절대 경로 명령으로 바뀜(설정 백업 1개), brush 실행 `Bearer <토큰>`, `doctor` `mcp_header: command`·storage `ok`·도구 27, `storage exists` 성공, `uninstall` |
+| 운영 | 반영 | 백업 `knowledge-20261227T152000196577Z` 격리 복구 검증, 롤백 `rollback-wo30-20261228T002052.tar.gz`, 운영 `/client/manifest.json` = v0.3.1 |
+
+테스트 정리: 업데이트·doctor 시험이 버전 `0.3.0`을 고정하던 부분을 빌드 버전에서 계산하도록 바꿨다(버전을 올릴 때마다 깨지지 않게).
+
+미검증: 실제 Windows PC에서 OMP가 새 헤더로 연결하는 것(L2), arm64 macOS의 CI 실행.
