@@ -303,9 +303,8 @@ export default function GraphPanel({
         }
         const seen = [...state.seen, ...state.frontier];
         const next = [...new Set(state.frontier.flatMap((id) => parents(m!, id)))].filter((id) => !seen.includes(id));
-        // A step that reaches nothing above does not count as a level.
-        const climbed = next.length > 0 || m.nodes.size > before;
-        state = { level: state.level + (climbed ? 1 : 0), frontier: next, seen };
+        // A level is a step that draws something new; passes over nodes already drawn do not count.
+        state = { level: state.level + (m.nodes.size > before ? 1 : 0), frontier: next, seen };
         if (!next.length) {
           if (m.nodes.size === before) setNotice("더 위에서 참조하는 지식이 없습니다.");
           break;

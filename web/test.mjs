@@ -180,9 +180,11 @@ try {
   await status(r, "노드 2/300");
   assert.match(await info(), /엔티티.*말단 보상/s, "the new entity root is the toolbar focus");
   await btn(r, "graph-up");
-  await r.waitForFunction(() => document.querySelector("[data-testid=graph-status]")?.textContent?.includes("위로"));
+  const level = (n) => r.waitForFunction((t) => document.querySelector("[data-testid=graph-status]")?.textContent?.includes(t) && !/불러오는/.test(document.querySelector("[data-testid=graph-status]").textContent), `위로 ${n}단계`);
+  await level(1);
   await btn(r, "graph-up");
   await r.waitForFunction((id) => document.querySelector(".gp-canvas")?._cyreg?.cy.getElementById(id).nonempty(), top.id);
+  await level(2);
   assert.equal(await drawn("e:상위 단계"), false, "one level per click");
   assert.equal(await r.getByTestId("record-id").innerText(), leaf.id, "the editor keeps the open record");
   assert.deepEqual(errors, []);
