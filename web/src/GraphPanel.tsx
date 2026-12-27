@@ -180,8 +180,16 @@ export default function GraphPanel({
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
   /** Node last tapped in the graph (entities included); cleared when the editor selection changes. */
-  const [picked, setPicked] = useState<string | null>(null);
-  useEffect(() => setPicked(null), [selectedId]);
+  // An entity root starts focused (the toolbar acts on it, not on the record open in the editor).
+  const [picked, setPicked] = useState<string | null>(rootEntity ? entityId(rootEntity) : null);
+  const firstSelection = useRef(true);
+  useEffect(() => {
+    if (firstSelection.current) {
+      firstSelection.current = false;
+      return;
+    }
+    setPicked(null);
+  }, [selectedId]);
   /** KG-44: edge last tapped (its ids are shown in the info line). */
   const [pickedEdge, setPickedEdge] = useState<string | null>(null);
   /** KG-44: "참조 따라 올라가기" progress: levels climbed, the nodes to climb from next, nodes done. */
@@ -295,7 +303,9 @@ export default function GraphPanel({
         }
         const seen = [...state.seen, ...state.frontier];
         const next = [...new Set(state.frontier.flatMap((id) => parents(m!, id)))].filter((id) => !seen.includes(id));
-        state = { level: state.level + 1, frontier: next, seen };
+        // A step that reaches nothing above does not count as a level.
+        const climbed = next.length > 0 || m.nodes.size > before;
+        state = { level: state.level + (climbed ? 1 : 0), frontier: next, seen };
         if (!next.length) {
           if (m.nodes.size === before) setNotice("더 위에서 참조하는 지식이 없습니다.");
           break;

@@ -76,6 +76,18 @@ export const GRAPH_STYLE: cytoscape.StylesheetJson = [
     selector: "node.entity.expanded",
     style: { "border-color": COLOR.teal, color: COLOR.tealDark },
   },
+  {
+    // KG-44: an entity root keeps its tag shape but reads as the root.
+    selector: "node.entity.root",
+    style: {
+      "background-color": COLOR.teal,
+      "border-color": COLOR.tealDark,
+      "border-style": "solid",
+      color: COLOR.paper,
+      "font-weight": "bold",
+      "font-size": "11px",
+    },
+  },
   { selector: "node.unknown", style: { "border-style": "dotted", color: COLOR.muted } },
   {
     selector: "node.deleted",

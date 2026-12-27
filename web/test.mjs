@@ -163,7 +163,8 @@ try {
   await r.getByTestId("copy-status").filter({ hasText: "복사됨" }).waitFor();
   assert.equal(await r.evaluate(() => navigator.clipboard.readText()), leaf.id);
   const drawn = (id) => r.evaluate((id) => document.querySelector(".gp-canvas")._cyreg.cy.getElementById(id).nonempty(), id);
-  const tap = (id) => r.evaluate((id) => document.querySelector(".gp-canvas")._cyreg.cy.getElementById(id).emit("tap"), id);
+  // Returns nothing: serializing Cytoscape's collection back to the test takes seconds.
+  const tap = (id) => r.evaluate((id) => void document.querySelector(".gp-canvas")._cyreg.cy.getElementById(id).emit("tap"), id);
   const info = () => r.getByTestId("graph-info").innerText();
   const entity = "e:말단 보상";
   await r.waitForFunction((id) => document.querySelector(".gp-canvas")?._cyreg?.cy.getElementById(id).nonempty(), entity);
@@ -177,6 +178,7 @@ try {
   await btn(r, "graph-recenter");
   await r.waitForFunction((id) => document.querySelector(".gp-canvas")?._cyreg?.cy.getElementById(id).hasClass("root"), entity);
   await status(r, "노드 2/300");
+  assert.match(await info(), /엔티티.*말단 보상/s, "the new entity root is the toolbar focus");
   await btn(r, "graph-up");
   await r.waitForFunction(() => document.querySelector("[data-testid=graph-status]")?.textContent?.includes("위로"));
   await btn(r, "graph-up");
