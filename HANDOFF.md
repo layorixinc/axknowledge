@@ -8,7 +8,7 @@
 > **WO-23~26(2026-12-26):** 연결 시 초기 지침, 리소스 `ax://skill|installation|examples`, `GET /mcp.md`. 클라이언트 릴리스는 GitHub 태그(`v0.1.1`)가 신뢰 기준이고 서버는 `/client/*`로 같은 파일을 제공한다. 독립 `axk`(storage 명령, doctor 릴리스·저장소 점검)와 설치기 `client/install.py`(install/update/uninstall). 8741 서비스는 중지. [docs/WO-24-26-client-release.md](docs/WO-24-26-client-release.md) 2026-12-26 v0.2.0에서 Windows·macOS 지원([docs/WO-28-cross-platform-client.md](docs/WO-28-cross-platform-client.md), CI 3-OS). 2026-12-27 v0.3.0에서 단일 실행 파일 axk(Rust, `rust/`, [docs/WO-29-rust-axk.md](docs/WO-29-rust-axk.md)): GitHub Release로 배포, `axk install/uninstall/self-update`, Python 클라이언트와 같은 버전 번호(`release.py`가 `rust/Cargo.toml` 확인), `dev.py verify`가 두 클라이언트 출력을 대조. Rust 1.89+ 필요.
 ## 먼저 구분할 것
 
-이 폴더는 다음 에이전트가 수정할 독립 개발본이다. `~/PROJECTS/axknowledge-service`의 KG-38 원본 57개 파일을 복사했다. `upstream.sha256`은 인수 시점의 상대 경로와 SHA-256이다. 새 개발본은 자동 배포되지 않는다. 기존 systemd·CLI·OMP·DB와 LAN 서비스는 이전 경로를 계속 사용한다. 이 폴더는 Git 저장소(`main`, 원격 없음)이며 첫 커밋 `KG-38 인계 기준선`이 인계 시점 상태다. 소스 동기화는 구성하지 않았다. 시작은 README.md, 작업 규칙은 AGENTS.md, 과제별 기획·설계·검증 기록은 `docs/` 참조.
+이 폴더는 다음 에이전트가 수정할 독립 개발본이다. `~/PROJECTS/axknowledge-service`의 KG-38 원본 57개 파일을 복사했다. `upstream.sha256`은 인수 시점의 상대 경로와 SHA-256이다. 새 개발본은 자동 배포되지 않는다. 기존 systemd·CLI·OMP·DB와 LAN 서비스는 이전 경로를 계속 사용한다. 이 폴더는 Git 저장소(`main`, 원격 없음)이며 첫 커밋 `KG-38 인계 기준선`이 인계 시점 상태다. 소스 동기화는 구성하지 않았다. 시작은 README.md(공개 개요)와 docs/DEVELOPMENT.ko.md(개발 안내), 작업 규칙은 AGENTS.md, 과제별 기획·설계·검증 기록은 `docs/` 참조.
 
 목표: 개인 메모, 개발 지식, 게임 프로젝트별 실험·판단과 근거를 여러 PC의 에이전트와 사람이 공유하되 공간별 권한과 수정 이력을 지키는 것. Graphify 로컬 소스 분석, 과거 Graphiti 실험, 별도 Storage MCP는 이 서비스와 다르다. Knowledge의 현재 쓰기·검색 경로는 Graphiti 서버를 필요로 하지 않는다. Storage는 유료 검색 자격 조회에만 필요하다. 개발용 데이터에 실제 계정·운영 DB를 복제할 이유가 없다.
 
