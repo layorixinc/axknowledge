@@ -6,8 +6,13 @@ import {
   applyClaimPage,
   applyEntityPage,
   collapse,
+  createEntityModel,
   createModel,
+  edgeInfo,
   entityId,
+  isEntity,
+  UP_CLAIM_PAGE,
+  UP_ENTITY_PAGE,
   replayPlan,
   toElements,
   type EntityPage,
@@ -45,7 +50,9 @@ function ok(r: PageResult): Model {
   if ("refused" in r) throw new Error("page refused");
   return r.model;
 }
-const ids = (m: Model) => [...m.nodes.keys()].sort();
+// Record nodes only: since KG-44 every record's first page also draws its own subject and target.
+const ids = (m: Model) => [...m.nodes.keys()].filter((id) => !isEntity(id)).sort();
+const all = (m: Model) => [...m.nodes.keys()].sort();
 
 test("U1 expanding a child accumulates and keeps the root", () => {
   let m = createModel(s("R"));
@@ -89,7 +96,8 @@ test("U4 a page that would exceed the node cap is refused without changes", () =
   const r = applyClaimPage(m, "R", claimPage(s("R"), many), first);
   assert.ok("refused" in r);
   assert.equal(m.nodes.size, 1);
-  m = ok(applyClaimPage(m, "R", claimPage(s("R"), many.slice(1)), first));
+  // R, its two entities (R, t) and 297 linked records fill the cap exactly.
+  m = ok(applyClaimPage(m, "R", claimPage(s("R"), many.slice(3)), first));
   assert.equal(m.nodes.size, MAX_NODES);
 });
 
@@ -109,7 +117,7 @@ test("U6 entity membership edges are shared across directions", () => {
   const e = entityId("검");
   const page: EntityPage = { claims: [{ id: "R", relation: "r" }, { id: "A", relation: "r" }, { id: "B", relation: "r" }], nodes: [s("R"), s("A"), s("B")], more: true };
   m = ok(applyEntityPage(m, e, page, { kind: "entity", offset: 0 }));
-  const members = [...m.edges.values()].filter((x) => x.kind === "member").map((x) => x.id).sort();
+  const members = [...m.edges.values()].filter((x) => x.kind === "member" && x.target === e).map((x) => x.id).sort();
   assert.deepEqual(members, [`m:A|${e}`, `m:B|${e}`, `m:R|${e}`]);
   assert.deepEqual(m.expansions.get(e)?.next, { kind: "entity", offset: 3 });
   const el = toElements(m, "A");
@@ -133,4 +141,80 @@ test("U7 replay plan lists every loaded page in expansion order", () => {
     { id: "A", cursor: first },
   ]);
   assert.equal(m.expansions.get("R")?.next, null);
+});
+
+// KG-44: entity roots, membership roles and expanding toward what refers to a node.
+const role = (m: Model, claim: string, entity: string) => m.edges.get(`m:${claim}|${entityId(entity)}`)?.role;
+
+test("KG-44 U0 a record's first page draws its own subject and target, even unshared", () => {
+  let m = createModel(s("L", "고대 상자", "전설 보상"));
+  m = ok(applyClaimPage(m, "L", claimPage(s("L", "고대 상자", "전설 보상")), first));
+  assert.deepEqual(all(m), ["L", entityId("고대 상자"), entityId("전설 보상")]);
+  assert.equal(role(m, "L", "전설 보상"), "object");
+  assert.equal(role(m, "L", "고대 상자"), "subject");
+  // Later pages and upward pages do not add them again (nothing changes).
+  const next = ok(applyClaimPage(m, "L", claimPage(s("L", "고대 상자", "전설 보상")), { ...first, offset: 20 }));
+  assert.equal(next.nodes.size, 3);
+});
+
+test("KG-44 U1 an entity can be the root; its page labels each claim's role", () => {
+  const e = entityId("전설 보상");
+  let m = createEntityModel("전설 보상");
+  assert.equal(m.rootId, e);
+  assert.deepEqual(all(m), [e]);
+  const page: EntityPage = {
+    claims: [{ id: "S5", relation: "포함", role: "object" }, { id: "X", relation: "r", role: "subject" }],
+    nodes: [s("S5", "고대 상자", "전설 보상"), s("X", "전설 보상", "t")],
+    more: false,
+  };
+  m = ok(applyEntityPage(m, e, page, { kind: "entity", offset: 0 }));
+  assert.equal(role(m, "S5", "전설 보상"), "object");
+  assert.equal(role(m, "X", "전설 보상"), "subject");
+  const edge = toElements(m, null).find((x) => x.data.id === `m:S5|${e}`);
+  assert.match(edge?.classes ?? "", /\bmember\b.*\bobject\b/);
+  assert.equal(edge?.data.label, "대상");
+  assert.match(toElements(m, null).find((x) => x.data.id === e)?.classes ?? "", /\bentity\b.*\broot\b/);
+  // An entity root survives collapse like a claim root.
+  assert.ok(collapse(m, e).nodes.has(e));
+});
+
+test("KG-44 U2 claim pages give the centre's and the other claim's role", () => {
+  let m = createModel(s("C", "버려진 사원", "봉인된 방"));
+  const page = claimPage(s("C", "버려진 사원", "봉인된 방"), [], [["버려진 사원", "P"], ["봉인된 방", "N"]]);
+  page.shared_entities[0].role = "object";
+  page.shared_entities[1].role = "subject";
+  m = ok(applyClaimPage(m, "C", page, first));
+  assert.equal(role(m, "C", "버려진 사원"), "subject");
+  assert.equal(role(m, "C", "봉인된 방"), "object");
+  assert.equal(role(m, "P", "버려진 사원"), "object");
+  assert.equal(role(m, "N", "봉인된 방"), "subject");
+  const self = createModel(s("Z", "같음", "같음"));
+  const both = ok(applyClaimPage(self, "Z", claimPage(s("Z", "같음", "같음"), [], [["같음", "W"]]), first));
+  assert.equal(role(both, "Z", "같음"), "both");
+});
+
+test("KG-44 U3 expanding upward adds incoming links and the centre's subject entity", () => {
+  let m = createModel(s("S4", "봉인된 방", "고대 상자"));
+  const up = claimPage(s("S4", "봉인된 방", "고대 상자"), [["S3", "S4"]], [], { links: true, shared: false });
+  m = ok(applyClaimPage(m, "S4", up, UP_CLAIM_PAGE));
+  assert.deepEqual(all(m), ["S3", "S4", entityId("봉인된 방")]);
+  assert.equal(role(m, "S4", "봉인된 방"), "subject");
+  assert.ok(!m.nodes.has(entityId("고대 상자")), "the target is below, not above");
+  assert.deepEqual(m.expansions.get("S4")?.next, { kind: "claim", linkOffset: 1, offset: 0, direction: "in" });
+  assert.deepEqual(UP_ENTITY_PAGE, { kind: "entity", offset: 0, role: "object" });
+  const e = entityId("봉인된 방");
+  const refer: EntityPage = { claims: [{ id: "S3", relation: "포함", role: "object" }], nodes: [s("S3", "버려진 사원", "봉인된 방")], more: true };
+  m = ok(applyEntityPage(m, e, refer, UP_ENTITY_PAGE));
+  assert.deepEqual(m.expansions.get(e)?.next, { kind: "entity", offset: 1, role: "object" });
+});
+
+test("KG-44 U4 replay keeps each page's direction; edge info names both ends", () => {
+  let m = createModel(s("S4", "봉인된 방", "고대 상자"));
+  m = ok(applyClaimPage(m, "S4", claimPage(s("S4", "봉인된 방", "고대 상자"), [["S3", "S4"]]), UP_CLAIM_PAGE));
+  const e = entityId("봉인된 방");
+  m = ok(applyEntityPage(m, e, { claims: [], nodes: [], more: false }, UP_ENTITY_PAGE));
+  assert.deepEqual(replayPlan(m), [{ id: "S4", cursor: UP_CLAIM_PAGE }, { id: e, cursor: UP_ENTITY_PAGE }]);
+  assert.deepEqual(edgeInfo(m, "l:S3|근거|S4"), { kind: "link", source: "S3", relation: "근거", target: "S4" });
+  assert.deepEqual(edgeInfo(m, `m:S4|${e}`), { kind: "member", claim: "S4", entity: "봉인된 방", role: "subject" });
+  assert.equal(edgeInfo(m, "nope"), null);
 });

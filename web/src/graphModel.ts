@@ -6,7 +6,9 @@ export const MAX_NODES = 300;
 const ROOT_OWNER = "@root";
 
 export type Link = { id: string; relation: string; target_id: string };
-export type Shared = { entity: string; id: string; relation: string };
+/** KG-44: a claim's role toward an entity; `object` means the claim refers to the entity. */
+export type Role = "subject" | "object" | "both";
+export type Shared = { entity: string; id: string; relation: string; role?: Role };
 /** Studio `neighbors` response. */
 export type NeighborsPage = {
   center: Summary | null;
@@ -18,12 +20,14 @@ export type NeighborsPage = {
 };
 /** Studio `entity` response. */
 export type EntityPage = {
-  claims: { id: string; relation: string }[];
+  claims: { id: string; relation: string; role?: Role }[];
   nodes: Summary[];
   more: boolean;
 };
-export type ClaimCursor = { kind: "claim"; linkOffset: number; offset: number };
-export type EntityCursor = { kind: "entity"; offset: number };
+/** `direction: "in"` (KG-44): only what refers to the claim (incoming links, its subject entity). */
+export type ClaimCursor = { kind: "claim"; linkOffset: number; offset: number; direction?: "in" };
+/** `role: "object"` (KG-44): only the claims that name the entity as their target. */
+export type EntityCursor = { kind: "entity"; offset: number; role?: "object" };
 export type Cursor = ClaimCursor | EntityCursor;
 /** Pages already loaded for one expanded node, and where the next one starts (null: none left). */
 export type Expansion = { pages: Cursor[]; next: Cursor | null };
@@ -44,6 +48,8 @@ export type GEdge = {
   label: string;
   /** Full relation of an explicit link (the label may be clipped). */
   relation?: string;
+  /** Membership: the claim's role toward the entity. */
+  role?: Role;
 };
 /**
  * Accumulated exploration graph. Every node and edge records which expansions contributed it,
@@ -66,6 +72,9 @@ export type ReplayStep = { id: string; cursor: Cursor };
 
 export const FIRST_CLAIM_PAGE: ClaimCursor = { kind: "claim", linkOffset: 0, offset: 0 };
 export const FIRST_ENTITY_PAGE: EntityCursor = { kind: "entity", offset: 0 };
+export const UP_CLAIM_PAGE: ClaimCursor = { kind: "claim", linkOffset: 0, offset: 0, direction: "in" };
+export const UP_ENTITY_PAGE: EntityCursor = { kind: "entity", offset: 0, role: "object" };
+const ROLE_LABEL: Record<Role, string> = { subject: "주체", object: "대상", both: "주체·대상" };
 
 export function entityId(name: string): string {
   return `e:${name}`;
@@ -104,6 +113,25 @@ function clone(m: Model): Model {
   };
 }
 
+/** KG-44: a graph rooted at an entity (its first page lists the claims using it). */
+export function createEntityModel(name: string): Model {
+  const id = entityId(name);
+  return {
+    rootId: id,
+    nodes: new Map([[id, { id, kind: "entity", label: clip(name, 28) }]]),
+    edges: new Map(),
+    owners: new Map([[id, new Set([ROOT_OWNER])]]),
+    expansions: new Map(),
+  };
+}
+
+/** The role a claim with this summary has toward the entity `name`. */
+function roleIn(summary: Pick<Summary, "subject" | "target">, name: string): Role {
+  const subject = summary.subject === name;
+  const object = summary.target === name;
+  return subject && object ? "both" : object ? "object" : "subject";
+}
+
 export function createModel(root: Summary): Model {
   return {
     rootId: root.id,
@@ -134,9 +162,10 @@ class Batch {
       this.nodes.set(id, this.base.nodes.get(id) ?? { id, kind: "entity", label: clip(name, 28) });
   }
 
-  member(claim: string, entity: string) {
+  member(claim: string, entity: string, role?: Role) {
     const id = `m:${claim}|${entity}`;
-    this.edges.set(id, { id, source: claim, target: entity, kind: "member", label: "" });
+    const known = role ?? this.edges.get(id)?.role ?? this.base.edges.get(id)?.role;
+    this.edges.set(id, { id, source: claim, target: entity, kind: "member", label: known ? ROLE_LABEL[known] : "", role: known });
   }
 
   commit(owner: string, center: string, next: Cursor | null, cursor: Cursor): PageResult {
@@ -197,8 +226,23 @@ export function applyClaimPage(
     const e = entityId(s.entity);
     batch.entity(e, s.entity);
     batch.claim(s.id);
-    batch.member(id, e);
-    batch.member(s.id, e);
+    batch.member(id, e, page.center ? roleIn(page.center, s.entity) : undefined);
+    batch.member(s.id, e, s.role);
+  }
+  // KG-44: a record's first page also draws its own subject and target, so an entity used by no
+  // other record (a leaf) can still be tapped, centred and climbed from.
+  if (!cursor.direction && cursor.offset === 0 && cursor.linkOffset === 0 && page.center) {
+    for (const name of new Set([page.center.subject, page.center.target])) {
+      const e = entityId(name);
+      batch.entity(e, name);
+      batch.member(id, e, roleIn(page.center, name));
+    }
+  }
+  // Upward: the claim's subject is the concept one level above (the chain continues from there).
+  if (cursor.direction === "in" && page.center) {
+    const e = entityId(page.center.subject);
+    batch.entity(e, page.center.subject);
+    batch.member(id, e, roleIn(page.center, page.center.subject));
   }
   const next: ClaimCursor | null =
     page.center && (page.links_more || page.more)
@@ -206,6 +250,7 @@ export function applyClaimPage(
           kind: "claim",
           linkOffset: cursor.linkOffset + page.links.length,
           offset: cursor.offset + page.shared_entities.length,
+          ...(cursor.direction ? { direction: cursor.direction } : {}),
         }
       : null;
   return batch.commit(id, id, next, cursor);
@@ -219,12 +264,14 @@ export function applyEntityPage(
 ): PageResult {
   const batch = new Batch(model, new Map(page.nodes.map((n) => [n.id, n])));
   batch.entity(id, id.slice(2));
+  const name = id.slice(2);
   for (const c of page.claims) {
     batch.claim(c.id);
-    batch.member(c.id, id);
+    const summary = page.nodes.find((n) => n.id === c.id);
+    batch.member(c.id, id, c.role ?? (summary ? roleIn(summary, name) : undefined));
   }
   const next: EntityCursor | null = page.more
-    ? { kind: "entity", offset: cursor.offset + page.claims.length }
+    ? { kind: "entity", offset: cursor.offset + page.claims.length, ...(cursor.role ? { role: cursor.role } : {}) }
     : null;
   return batch.commit(id, id, next, cursor);
 }
@@ -298,7 +345,23 @@ export function toElements(model: Model, selectedId: string | null): Element[] {
   });
   const edges: Element[] = [...model.edges.values()].map((e) => ({
     data: { id: e.id, source: e.source, target: e.target, label: e.label },
-    classes: e.kind,
+    classes: [e.kind, e.role].filter(Boolean).join(" "),
   }));
   return [...nodes, ...edges];
+}
+
+export type EdgeInfo =
+  | { kind: "link"; source: string; relation: string; target: string }
+  | { kind: "member"; claim: string; entity: string; role?: Role };
+
+/** KG-44: what an edge connects, by record id (links are identified by source, relation, target). */
+export function edgeInfo(model: Model, id: string): EdgeInfo | null {
+  const e = model.edges.get(id);
+  if (!e) return null;
+  if (e.kind === "link") return { kind: "link", source: e.source, relation: e.relation ?? e.label, target: e.target };
+  return { kind: "member", claim: e.source, entity: e.target.slice(2), role: e.role };
+}
+
+export function roleLabel(role: Role | undefined): string {
+  return role ? ROLE_LABEL[role] : "";
 }

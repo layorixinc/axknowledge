@@ -85,6 +85,44 @@ class GraphExpand(unittest.TestCase):
         self.assertEqual(sorted(c["id"] for c in found["claims"]), sorted(keep))
         self.assertEqual(self.entity("없는 엔티티"), dict(claims=[], nodes=[], more=False))
 
+    # KG-44: who refers to an entity, and one direction of explicit links.
+    def test_s1_entity_role_object_lists_the_referring_claims(self):
+        chain = self.ids["steps"]
+        found = self.entity("전설 보상", role="object")
+        self.assertEqual([(c["id"], c["role"]) for c in found["claims"]], [(chain[-1], "object")])
+        self.assertEqual(self.entity("전설 보상", role="subject")["claims"], [])
+        middle = self.entity("고대 상자")
+        self.assertEqual(sorted((c["id"], c["role"]) for c in middle["claims"]),
+                         sorted([(chain[-2], "object"), (chain[-1], "subject")]))
+        self.assertEqual([c["id"] for c in self.entity("고대 상자", role="subject")["claims"]], [chain[-1]])
+
+    def test_s2_both_roles_are_one_claim(self):
+        cid = self.write("자기 참조", "자기 참조")
+        found = self.entity("자기 참조")
+        self.assertEqual([(c["id"], c["role"]) for c in found["claims"]], [(cid, "both")])
+        self.assertEqual([c["id"] for c in self.entity("자기 참조", role="object")["claims"]], [cid])
+
+    def test_s3_neighbors_in_one_direction(self):
+        chain = self.ids["steps"]
+        incoming = self.neighbors(chain[2], direction="in")
+        self.assertEqual([(l["id"], l["relation"], l["target_id"]) for l in incoming["links"]], [(chain[1], "다음", chain[2])])
+        self.assertEqual((incoming["shared_entities"], incoming["more"]), ([], False))
+        self.assertEqual({n["id"] for n in incoming["nodes"]}, {chain[1]})
+        self.assertEqual(incoming["center"]["id"], chain[2])
+        outgoing = self.neighbors(chain[2], direction="out")
+        self.assertEqual([(l["id"], l["target_id"]) for l in outgoing["links"]], [(chain[2], chain[3])])
+        both = self.neighbors(chain[2])
+        self.assertEqual(len(both["links"]), 2)
+        roles = {(s["entity"], s["id"]): s["role"] for s in both["shared_entities"]}
+        self.assertEqual(roles[("버려진 사원", chain[1])], "object")
+        self.assertEqual(roles[("봉인된 방", chain[3])], "subject")
+
+    def test_s4_unknown_role_or_direction(self):
+        with self.assertRaises(ValueError):
+            self.entity("전투 시스템", role="parent")
+        with self.assertRaises(ValueError):
+            self.neighbors(self.ids["hub"], direction="up")
+
     def test_page_bounds(self):
         hub = self.ids["hub"]
         for page in (dict(limit=0), dict(limit=51), dict(offset=-1), dict(link_offset=-1)):

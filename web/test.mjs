@@ -81,16 +81,16 @@ try {
       (t) => document.querySelector("[data-testid=graph-status]")?.textContent?.startsWith(t),
       text,
     );
-  // New record becomes the root: itself, entity PX45 and the first 20 of 24 sharers.
-  await status(a, "노드 22/300 · 펼침 1");
+  // New record becomes the root: itself, its entities Example and PX45 (KG-44) and the first 20 of 24 sharers.
+  await status(a, "노드 23/300 · 펼침 1");
   await btn(a, "graph-more");
-  await status(a, "노드 26/300 · 펼침 1");
+  await status(a, "노드 27/300 · 펼침 1");
   assert(await a.getByTestId("graph-collapse").isDisabled());
   // KG-43: the first view and "자동 정리" leave no overlapping node boxes; tidying keeps every node.
   assert.equal(await overlaps(a), 0);
   await btn(a, "graph-relayout");
   assert.equal(await overlaps(a), 0);
-  await status(a, "노드 26/300 · 펼침 1");
+  await status(a, "노드 27/300 · 펼침 1");
   await c.locator(".result").filter({ hasText: "Example" }).first().click();
   await input(c, "fact").fill("다른 초안");
   await input(a, "fact").fill("새 본문");
@@ -145,9 +145,47 @@ try {
   await r.fill("#query", "새 본문");
   await r.press("#query", "Enter");
   await r.locator(".result.past").filter({ hasText: "이전 r2 · 현재 r4" }).first().waitFor();
+  // KG-44 B1: record ids in the list and the editor (copyable), node and edge info in the graph.
+  const w = (subject, target) =>
+    rpc("write", { subject, relation: "포함", target, fact: "KG-44 체인", source: "test:kg44" });
+  const top = await w("상위 단계", "중간 단계"),
+    leaf = await w("중간 단계", "말단 보상");
+  await r.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: url });
+  await r.getByLabel("이전 버전 포함").uncheck(); // the options panel is still open
+  await r.fill("#query", "말단 보상");
+  await r.press("#query", "Enter");
+  const row = r.locator(".result").filter({ hasText: "말단 보상" }).first();
+  assert.equal(await row.locator(".rid").innerText(), leaf.id.slice(0, 8));
+  assert.equal(await row.locator(".rid").getAttribute("title"), leaf.id);
+  await row.click();
+  await r.getByTestId("record-id").filter({ hasText: leaf.id }).waitFor();
+  await btn(r, "copy-id");
+  await r.getByTestId("copy-status").filter({ hasText: "복사됨" }).waitFor();
+  assert.equal(await r.evaluate(() => navigator.clipboard.readText()), leaf.id);
+  const drawn = (id) => r.evaluate((id) => document.querySelector(".gp-canvas")._cyreg.cy.getElementById(id).nonempty(), id);
+  const tap = (id) => r.evaluate((id) => document.querySelector(".gp-canvas")._cyreg.cy.getElementById(id).emit("tap"), id);
+  const info = () => r.getByTestId("graph-info").innerText();
+  const entity = "e:말단 보상";
+  await r.waitForFunction((id) => document.querySelector(".gp-canvas")?._cyreg?.cy.getElementById(id).nonempty(), entity);
+  await tap(`m:${leaf.id}|${entity}`);
+  assert.match(await info(), new RegExp(`${leaf.id.slice(0, 8)}.*대상.*말단 보상`, "s"));
+  await tap(leaf.id);
+  assert.match(await info(), new RegExp(`${leaf.id.slice(0, 8)}.*r1`, "s"));
+  // B2: an entity becomes the root; "참조 따라 올라가기" climbs to what refers to it.
+  await tap(entity);
+  assert.match(await info(), /엔티티.*말단 보상/s);
+  await btn(r, "graph-recenter");
+  await r.waitForFunction((id) => document.querySelector(".gp-canvas")?._cyreg?.cy.getElementById(id).hasClass("root"), entity);
+  await status(r, "노드 2/300");
+  await btn(r, "graph-up");
+  await r.waitForFunction(() => document.querySelector("[data-testid=graph-status]")?.textContent?.includes("위로"));
+  await btn(r, "graph-up");
+  await r.waitForFunction((id) => document.querySelector(".gp-canvas")?._cyreg?.cy.getElementById(id).nonempty(), top.id);
+  assert.equal(await drawn("e:상위 단계"), false, "one level per click");
+  assert.equal(await r.getByTestId("record-id").innerText(), leaf.id, "the editor keeps the open record");
   assert.deepEqual(errors, []);
   console.log(
-    "PASS origin, open access, paging, graph, live updates, conflict, draft, links, history, delete, restore, search, scores, search options",
+    "PASS origin, open access, paging, graph, live updates, conflict, draft, links, history, delete, restore, search, scores, search options, ids, entity root, upward",
   );
 } finally {
   await b.close();

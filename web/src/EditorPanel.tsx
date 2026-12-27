@@ -8,6 +8,7 @@ import {
 } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import type { Api, Row } from "./types";
+import { copyText } from "./copy";
 import "./EditorPanel.css";
 
 type FieldName = "subject" | "relation" | "target" | "fact" | "source";
@@ -91,6 +92,8 @@ export default function EditorPanel({
   const baseline = useMemo(() => fieldsOf(row), [row]);
   const [draft, setDraft] = useState<Fields>(baseline);
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  useEffect(() => setCopied(null), [row?.id]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [remote, setRemote] = useState<Row | null>(null);
@@ -339,7 +342,23 @@ export default function EditorPanel({
         </h2>
         {row && (
           <span className="ep-meta">
-            r{row.revision} · {formatTime(row.timestamp)}
+            <code className="ep-id" data-testid="record-id" title="레코드 id (CLI·MCP의 --id)">
+              {row.id}
+            </code>{" "}
+            · r{row.revision} · {formatTime(row.timestamp)}{" "}
+            <button
+              type="button"
+              className="ep-copy"
+              data-testid="copy-id"
+              onClick={() => void copyText(row.id).then((ok) => setCopied(ok ? "복사됨" : "복사 실패"))}
+            >
+              ID 복사
+            </button>{" "}
+            {copied && (
+              <small data-testid="copy-status" role="status">
+                {copied}
+              </small>
+            )}
           </span>
         )}
         {dirty && <span className="ep-badge ep-badge-dirty">저장 안 됨</span>}

@@ -125,6 +125,8 @@ function Workspace({
     });
   const [row, open] = useState<Row | null>(null),
     [root, setRoot] = useState<Summary | null>(null),
+    /** KG-44: the graph is rooted at this entity instead (the editor keeps its record). */
+    [rootEntity, setRootEntity] = useState<string | null>(null),
     [creating, create] = useState(false),
     [loading, load] = useState(false),
     [error, fail] = useState("");
@@ -208,7 +210,10 @@ function Workspace({
   /** Opens a record in the editor; `asRoot` also restarts the graph from it. */
   async function select(id: string, force = false, asRoot = false) {
     if (!force && id === row?.id) {
-      if (asRoot && root?.id !== id) setRoot(row);
+      if (asRoot) {
+        setRootEntity(null);
+        if (root?.id !== id) setRoot(row);
+      }
       return;
     }
     if (!force && !discard()) return;
@@ -220,7 +225,10 @@ function Workspace({
         dirty.current = false;
         open(next);
         create(false);
-        if (asRoot) setRoot(next);
+        if (asRoot) {
+          setRootEntity(null);
+          setRoot(next);
+        }
       }
     } catch (e) {
       if (seq.current === n) warn((e as Error).message);
@@ -232,6 +240,7 @@ function Workspace({
     dirty.current = false;
     open(null);
     setRoot(null);
+    setRootEntity(null);
     create(newRow);
     warn("");
   }
@@ -391,6 +400,9 @@ function Workspace({
                     </em>
                   )}
                   <b>{s.subject}</b>
+                  <code className="rid" title={s.id}>
+                    {s.id.slice(0, 8)}
+                  </code>
                 </span>
                 <span>
                   {s.relation} → {s.target}
@@ -430,9 +442,11 @@ function Workspace({
           )}
         </aside>
         <GraphPanel
-          key={root?.id ?? "overview"}
+          key={rootEntity ? `e:${rootEntity}` : (root?.id ?? "overview")}
           {...shared}
           root={root}
+          rootEntity={rootEntity}
+          onOpenEntity={setRootEntity}
           writable={!row?.deleted}
           results={page.result}
           onOpen={(id) => void select(id, false, true)}

@@ -9,14 +9,19 @@ import {
   FIRST_CLAIM_PAGE,
   FIRST_ENTITY_PAGE,
   MAX_NODES,
+  UP_CLAIM_PAGE,
+  UP_ENTITY_PAGE,
   applyClaimPage,
   applyEntityPage,
   clip,
   collapse,
+  createEntityModel,
   createModel,
+  edgeInfo,
   entityId,
   isEntity,
   replayPlan,
+  roleLabel,
   shortId,
   summaryLabel,
   toElements,
@@ -28,12 +33,17 @@ import {
   type NeighborsPage,
   type PageResult,
 } from "./graphModel";
+import { copyText } from "./copy";
 import "./GraphPanel.css";
 
 type Props = {
   api: Api;
   /** Graph root; fixed for the lifetime of the panel (the parent keys the panel by it). */
   root: Summary | null;
+  /** KG-44: root the graph at this entity instead of `root`. */
+  rootEntity: string | null;
+  /** Restart the graph from an entity. */
+  onOpenEntity: (name: string) => void;
   /** Record open in the editor. */
   row: Row | null;
   writable: boolean;
@@ -148,6 +158,8 @@ function placeFresh(cy: Core, fresh: cytoscape.NodeCollection, parentId: string 
 export default function GraphPanel({
   api,
   root,
+  rootEntity,
+  onOpenEntity,
   row,
   writable,
   onSelect,
@@ -160,7 +172,8 @@ export default function GraphPanel({
   const cyRef = useRef<Core | null>(null);
   /** True while the view still shows an automatic layout the user has not panned or zoomed. */
   const follow = useRef(false);
-  const [model, setModel] = useState<Model | null>(() => (root ? createModel(root) : null));
+  const initial = () => (rootEntity ? createEntityModel(rootEntity) : root ? createModel(root) : null);
+  const [model, setModel] = useState<Model | null>(initial);
   const modelRef = useRef(model);
   modelRef.current = model;
   const selectedId = row?.id ?? null;
@@ -169,6 +182,11 @@ export default function GraphPanel({
   /** Node last tapped in the graph (entities included); cleared when the editor selection changes. */
   const [picked, setPicked] = useState<string | null>(null);
   useEffect(() => setPicked(null), [selectedId]);
+  /** KG-44: edge last tapped (its ids are shown in the info line). */
+  const [pickedEdge, setPickedEdge] = useState<string | null>(null);
+  /** KG-44: "참조 따라 올라가기" progress: levels climbed, the nodes to climb from next, nodes done. */
+  const [climb, setClimb] = useState<{ level: number; frontier: string[]; seen: string[] } | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
   /** Expansion whose new nodes the next render should place around its node. */
   const pending = useRef<string | null>(null);
   const seq = useRef(0);
@@ -187,6 +205,7 @@ export default function GraphPanel({
         name: id.slice(2),
         offset: cursor.offset,
         limit: LIMIT,
+        ...(cursor.role ? { role: cursor.role } : {}),
       });
       return applyEntityPage(m, id, page, cursor);
     }
@@ -195,18 +214,22 @@ export default function GraphPanel({
       offset: cursor.offset,
       link_offset: cursor.linkOffset,
       limit: LIMIT,
+      ...(cursor.direction ? { direction: cursor.direction } : {}),
     });
     return applyClaimPage(m, id, page, cursor);
+  }
+
+  /** The next page for `id`: its expansion's next page, else the first (upward when `up`). */
+  function cursorFor(m: Model, id: string, up = false): Cursor | null {
+    if (m.expansions.has(id)) return m.expansions.get(id)!.next;
+    if (isEntity(id)) return up ? UP_ENTITY_PAGE : FIRST_ENTITY_PAGE;
+    return up ? UP_CLAIM_PAGE : FIRST_CLAIM_PAGE;
   }
 
   async function expand(id: string) {
     const m = modelRef.current;
     if (!m || loading) return;
-    const cursor = m.expansions.has(id)
-      ? m.expansions.get(id)!.next
-      : isEntity(id)
-        ? FIRST_ENTITY_PAGE
-        : FIRST_CLAIM_PAGE;
+    const cursor = cursorFor(m, id);
     if (!cursor) return;
     const n = ++seq.current;
     setLoading(true);
@@ -230,9 +253,70 @@ export default function GraphPanel({
     }
   }
 
+  /** What refers to `id` among drawn nodes: incoming links, object memberships, the subject entity. */
+  function parents(m: Model, id: string): string[] {
+    const out: string[] = [];
+    for (const e of m.edges.values()) {
+      if (e.kind === "link" && e.target === id) out.push(e.source);
+      if (e.kind === "member" && e.target === id && (e.role === "object" || e.role === "both")) out.push(e.source);
+      if (e.kind === "member" && e.source === id && (e.role === "subject" || e.role === "both")) out.push(e.target);
+    }
+    return [...new Set(out)];
+  }
+
+  /**
+   * KG-44 "참조 따라 올라가기": expand the frontier upward, then step to its parents. Steps that
+   * only reach nodes already drawn continue, so every click shows at least one new level.
+   */
+  async function climbUp(start: string) {
+    let m = modelRef.current;
+    if (!m || loading) return;
+    let state = climb ?? { level: 0, frontier: [start], seen: [] as string[] };
+    const n = ++seq.current;
+    setLoading(true);
+    setError(null);
+    setNotice(null);
+    try {
+      for (;;) {
+        const before = m.nodes.size;
+        for (const id of state.frontier) {
+          if (m.expansions.has(id) || m.nodes.get(id)?.deleted) continue;
+          const cursor = cursorFor(m, id, true);
+          if (!cursor) continue;
+          const result = await fetchPage(m, id, cursor);
+          if (n !== seq.current) return;
+          if ("refused" in result) {
+            setNotice(`노드 상한 ${MAX_NODES}개에 닿아 여기서 멈춥니다(필요 ${result.needed}개). 다른 노드를 접은 뒤 이어 가세요.`);
+            setModel(m);
+            setClimb(state);
+            return;
+          }
+          m = result.model;
+        }
+        const seen = [...state.seen, ...state.frontier];
+        const next = [...new Set(state.frontier.flatMap((id) => parents(m!, id)))].filter((id) => !seen.includes(id));
+        state = { level: state.level + 1, frontier: next, seen };
+        if (!next.length) {
+          if (m.nodes.size === before) setNotice("더 위에서 참조하는 지식이 없습니다.");
+          break;
+        }
+        if (m.nodes.size > before) break;
+      }
+      if (n === seq.current) {
+        pending.current = null;
+        setModel(m);
+        setClimb(state);
+      }
+    } catch (e) {
+      if (n === seq.current) setError(errorText(e));
+    } finally {
+      if (n === seq.current) setLoading(false);
+    }
+  }
+
   // The root's first page; the panel remounts whenever the root changes.
   useEffect(() => {
-    if (root) void expand(root.id);
+    if (model) void expand(model.rootId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -244,11 +328,13 @@ export default function GraphPanel({
       return;
     }
     const current = modelRef.current;
-    if (!root || !current) return;
+    if (!current) return;
     const n = ++seq.current;
     setLoading(true);
     void (async () => {
-      let m = createModel(current.nodes.get(root.id)?.summary ?? root);
+      let m = rootEntity
+        ? createEntityModel(rootEntity)
+        : createModel(current.nodes.get(root!.id)?.summary ?? root!);
       try {
         for (const step of replayPlan(current)) {
           if (!m.nodes.has(step.id)) continue;
@@ -290,9 +376,11 @@ export default function GraphPanel({
         return;
       }
       setPicked(id);
+      setPickedEdge(null);
       if (!isEntity(id) && id !== selectedRef.current) openRef.current.onSelect(id);
       if (!m.expansions.has(id) && !m.nodes.get(id)?.deleted) void expandRef.current(id);
     });
+    cy.on("tap", "edge", (evt) => setPickedEdge(evt.target.id() as string));
     cy.on("mouseover", "node", (evt) => {
       evt.target.addClass("hover");
       if (container.current) container.current.style.cursor = "pointer";
@@ -322,6 +410,11 @@ export default function GraphPanel({
     ? ([picked, selectedId].find((id) => id && model.nodes.has(id)) ?? model.rootId)
     : null;
   const focusExpansion = focus ? model?.expansions.get(focus) : undefined;
+  // A new focus starts a new climb.
+  useEffect(() => {
+    setClimb(null);
+    setCopied(null);
+  }, [focus]);
 
   useEffect(() => {
     const cy = cyRef.current;
@@ -343,6 +436,7 @@ export default function GraphPanel({
         }
       }
     });
+    if (pickedEdge) cy.getElementById(pickedEdge).addClass("picked");
     const fresh: cytoscape.NodeCollection = cy.nodes().filter((n) => !before.has(n.id()));
     const parent = pending.current;
     pending.current = null;
@@ -361,7 +455,7 @@ export default function GraphPanel({
       });
       if (hidden) cy.fit(undefined, 30);
     }
-  }, [model, focus, results]);
+  }, [model, focus, results, pickedEdge]);
 
   const zoomBy = (factor: number) => {
     const cy = cyRef.current;
@@ -375,9 +469,53 @@ export default function GraphPanel({
   const describe = (id: string) => {
     const n = model?.nodes.get(id);
     return n?.summary
-      ? clip(`${n.summary.subject} ${n.summary.relation} ${n.summary.target}`, 48)
+      ? `${clip(`${n.summary.subject} ${n.summary.relation} ${n.summary.target}`, 40)} · ${id.slice(0, 8)}`
       : shortId(id);
   };
+
+  const copy = (text: string) => void copyText(text).then((ok) => setCopied(ok ? "복사됨" : "복사 실패"));
+  const idChip = (id: string) => <code title={id}>{id.slice(0, 8)}</code>;
+  /** KG-44: the last tapped edge, else the focused node, with ids. Text only, never HTML. */
+  const info = (() => {
+    if (!model) return null;
+    const edge = pickedEdge ? edgeInfo(model, pickedEdge) : null;
+    if (edge?.kind === "link")
+      return (
+        <>
+          <span>직접 연결</span> {idChip(edge.source)} <span>—[{edge.relation}]→</span> {idChip(edge.target)}
+        </>
+      );
+    if (edge?.kind === "member")
+      return (
+        <>
+          <span>엔티티 소속</span> 지식 {idChip(edge.claim)}
+          <span className={edge.role === "subject" ? "" : "gp-role-object"}>· {roleLabel(edge.role) || "역할 미상"}</span>
+          <span>→ 엔티티 “{edge.entity}”</span>
+        </>
+      );
+    if (!focus) return null;
+    if (isEntity(focus)) {
+      const name = focus.slice(2);
+      const refs = [...model.edges.values()].filter(
+        (e) => e.kind === "member" && e.target === focus && (e.role === "object" || e.role === "both"),
+      ).length;
+      return (
+        <>
+          <span>엔티티 “{name}”</span>
+          <span>· 표시된 참조 지식 {refs}</span>
+          <button type="button" onClick={() => copy(name)}>이름 복사</button>
+        </>
+      );
+    }
+    const node = model.nodes.get(focus);
+    return (
+      <>
+        <span>지식</span> {idChip(focus)}
+        {node?.summary && <span>r{node.summary.revision}</span>}
+        <button type="button" data-testid="graph-copy-id" onClick={() => copy(focus)}>ID 복사</button>
+      </>
+    );
+  })();
   const links = useMemo<Link[]>(
     () =>
       model && selectedId
@@ -446,7 +584,7 @@ export default function GraphPanel({
           <h2>{model ? "관계 그래프" : "검색 결과 그래프"}</h2>
           <span className="gp-sub" data-testid="graph-status">
             {model
-              ? `노드 ${model.nodes.size}/${MAX_NODES} · 펼침 ${model.expansions.size}${loading ? " · 불러오는 중…" : ""}`
+              ? `노드 ${model.nodes.size}/${MAX_NODES} · 펼침 ${model.expansions.size}${climb?.level ? ` · 위로 ${climb.level}단계` : ""}${loading ? " · 불러오는 중…" : ""}`
               : `결과 ${results.length}건`}
           </span>
         </div>
@@ -499,17 +637,32 @@ export default function GraphPanel({
               <button
                 type="button"
                 data-testid="graph-recenter"
-                disabled={loading || focus === model.rootId || isEntity(focus)}
-                onClick={() => onOpen(focus)}
-                title="선택한 노드를 루트로 새로 시작"
+                disabled={loading || focus === model.rootId}
+                onClick={() => (isEntity(focus) ? onOpenEntity(focus.slice(2)) : onOpen(focus))}
+                title="선택한 노드(지식 또는 엔티티)를 루트로 새로 시작"
               >
                 중심으로
+              </button>
+              <button
+                type="button"
+                data-testid="graph-up"
+                disabled={loading || model.nodes.get(focus)?.deleted || (climb !== null && climb.frontier.length === 0)}
+                onClick={() => void climbUp(focus)}
+                title="선택한 노드를 참조하는 쪽만 한 단계씩 위로 펼칩니다 (엔티티를 대상으로 둔 지식, 들어오는 연결, 지식의 주체)"
+              >
+                참조 따라 올라가기
               </button>
             </>
           )}
         </div>
       </header>
       {model && <GraphLegend />}
+      {model && (
+        <p className="gp-info" data-testid="graph-info" aria-live="polite">
+          {info}
+          {copied && <small role="status">{copied}</small>}
+        </p>
+      )}
 
       <div className="gp-canvas-wrap">
         <div ref={container} className="gp-canvas" aria-label="관계 그래프" />
@@ -533,7 +686,7 @@ export default function GraphPanel({
       </div>
       <p className="gp-hint">
         {model
-          ? "노드를 누르면 열고 이웃을 펼칩니다. 엔티티를 누르면 그 엔티티를 쓰는 지식을 펼칩니다. 점선은 같은 엔티티 공유, 화살표는 직접 연결입니다."
+          ? "노드를 누르면 열고 이웃을 펼칩니다. 엔티티를 누르면 그 엔티티를 쓰는 지식을 펼칩니다. 점선은 엔티티 소속(주황은 대상 = 참조), 실선 화살표는 직접 연결입니다. 노드나 선을 누르면 id가 위 정보 줄에 나옵니다."
           : "노드를 클릭하면 그 지식을 루트로 관계 그래프를 엽니다. 점선 노드는 여러 결과가 공유하는 엔티티입니다."}
       </p>
 

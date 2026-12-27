@@ -58,6 +58,12 @@ def summary(row):
     )
 
 
+def role_of(types):
+    """KG-44: a claim's role toward an entity: subject, object (it refers to the entity) or both."""
+    found = set(types)
+    return "both" if len(found) > 1 else "subject" if "SUBJECT" in found else "object"
+
+
 class Studio:
     def __init__(self, store, engine, tools):
         self.store, self.engine = store, engine
@@ -114,7 +120,7 @@ class Studio:
         ).result_set
         return list(map(summary, rows))
 
-    def neighborhood(self, space, cid, offset, limit, link_offset):
+    def neighborhood(self, space, cid, offset, limit, link_offset, direction="both"):
         with self.store.locks[space]:
             g = self.store.graph(space)
             if self.store.read(space, cid)["deleted"]:
@@ -126,20 +132,23 @@ class Studio:
                     nodes=[],
                     more=False,
                 )
+            # KG-44: `in` lists only links pointing at this claim, `out` only links leaving it.
+            pattern = {"both": "-[l:LINK]-", "in": "<-[l:LINK]-", "out": "-[l:LINK]->"}[direction]
             links = g.ro_query(
-                """MATCH (a:Claim {id:$id})-[l:LINK]-(b:Claim)-[:HAS]->(y:Version)
+                f"""MATCH (a:Claim {{id:$id}}){pattern}(b:Claim)-[:HAS]->(y:Version)
                 WHERE b.rev=y.rev AND NOT y.deleted
                 WITH startNode(l).id AS s, l.relation AS r, endNode(l).id AS t
                 RETURN s,r,t ORDER BY r,s,t SKIP $offset LIMIT $n""",
                 dict(id=cid, offset=link_offset, n=limit + 1),
             ).result_set
-            shared = g.ro_query(
-                """MATCH (a:Claim {id:$id})-[:HAS]->(x)-[:SUBJECT|OBJECT]->(e:Entity)<-[:SUBJECT|OBJECT]-(y)<-[:HAS]-(b:Claim)
+            shared = [] if direction != "both" else g.ro_query(
+                """MATCH (a:Claim {id:$id})-[:HAS]->(x)-[:SUBJECT|OBJECT]->(e:Entity)<-[r:SUBJECT|OBJECT]-(y)<-[:HAS]-(b:Claim)
                 WHERE x.rev=a.rev AND b.rev=y.rev AND NOT y.deleted AND a.id<>b.id
-                RETURN DISTINCT e.name,b.id,y.relation ORDER BY e.name,b.id SKIP $offset LIMIT $n""",
+                WITH e.name AS e, b.id AS b, y.relation AS rel, collect(DISTINCT type(r)) AS roles
+                RETURN e, b, rel, roles ORDER BY e, b SKIP $offset LIMIT $n""",
                 dict(id=cid, offset=offset, n=limit + 1),
             ).result_set
-            ids = {b for _, b, _ in shared[:limit]} | {
+            ids = {b for _, b, _, _ in shared[:limit]} | {
                 b if a == cid else a for a, _, b in links[:limit]
             }
             nodes = self.summaries(g, ids | {cid})
@@ -148,42 +157,51 @@ class Studio:
                 links=[dict(id=a, relation=r, target_id=b) for a, r, b in links[:limit]],
                 links_more=len(links) > limit,
                 shared_entities=[
-                    dict(entity=e, id=b, relation=r) for e, b, r in shared[:limit]
+                    dict(entity=e, id=b, relation=r, role=role_of(roles)) for e, b, r, roles in shared[:limit]
                 ],
                 nodes=[n for n in nodes if n["id"] != cid],
                 more=len(shared) > limit,
             )
 
     async def neighbors(
-        self, space: str, id: str, offset: int = 0, limit: int = 20, link_offset: int = 0
+        self, space: str, id: str, offset: int = 0, limit: int = 20, link_offset: int = 0,
+        direction: str = "both",
     ):
         page(offset, limit)
         page(link_offset, limit)
+        if direction not in ("both", "in", "out"):
+            raise ValueError("direction must be both, in or out")
         return await asyncio.to_thread(
-            self.neighborhood, space, id, offset, limit, link_offset
+            self.neighborhood, space, id, offset, limit, link_offset, direction
         )
 
-    def members(self, space, name, offset, limit):
+    def members(self, space, name, offset, limit, role="any"):
         with self.store.locks[space]:
             g = self.store.graph(space)
+            # KG-44: `object` keeps the claims that name this entity as their target (they refer
+            # to it); every claim reports its own role.
             rows = g.ro_query(
-                """MATCH (:Entity {name:$name})<-[:SUBJECT|OBJECT]-(y:Version)<-[:HAS]-(b:Claim)
+                """MATCH (:Entity {name:$name})<-[r:SUBJECT|OBJECT]-(y:Version)<-[:HAS]-(b:Claim)
                 WHERE b.rev=y.rev AND NOT y.deleted
-                RETURN DISTINCT b.id,y.relation ORDER BY b.id SKIP $offset LIMIT $n""",
-                dict(name=name, offset=offset, n=limit + 1),
+                WITH b.id AS b, y.relation AS rel, collect(DISTINCT type(r)) AS roles
+                WHERE $role = 'any' OR $role IN roles
+                RETURN b, rel, roles ORDER BY b SKIP $offset LIMIT $n""",
+                dict(name=name, offset=offset, n=limit + 1, role=role.upper() if role != "any" else "any"),
             ).result_set
-            claims = [dict(id=b, relation=r) for b, r in rows[:limit]]
+            claims = [dict(id=b, relation=r, role=role_of(roles)) for b, r, roles in rows[:limit]]
             return dict(
                 claims=claims,
                 nodes=self.summaries(g, {c["id"] for c in claims}),
                 more=len(rows) > limit,
             )
 
-    async def entity(self, space: str, name: str, offset: int = 0, limit: int = 20):
+    async def entity(self, space: str, name: str, offset: int = 0, limit: int = 20, role: str = "any"):
         page(offset, limit)
         if not 1 <= len(name) <= 512:
             raise ValueError("Invalid entity name")
-        return await asyncio.to_thread(self.members, space, name, offset, limit)
+        if role not in ("any", "subject", "object"):
+            raise ValueError("role must be any, subject or object")
+        return await asyncio.to_thread(self.members, space, name, offset, limit, role)
 
     async def api(self, scope, receive, send):
         req = Request(scope, receive)
