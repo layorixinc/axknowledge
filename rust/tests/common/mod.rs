@@ -101,7 +101,7 @@ fn result_for(route: &str, name: &str, args: &Value) -> Value {
             "content": [{"type": "text", "text": "{}"}]}),
         "server_info" => json!({"structuredContent": {"code": "c", "cli": "c", "skill": skill_digest(),
             "tools": {"count": tools().len(), "schema": "abc"}, "search": {"default_mode": "auto"},
-            "release": {"version": "0.3.0", "min_version": "0.1.0", "tag": "v0.3.0"},
+            "release": {"version": env!("CARGO_PKG_VERSION"), "min_version": "0.1.0", "tag": concat!("v", env!("CARGO_PKG_VERSION"))},
             "storage": {"admin": true, "general": true}}}),
         "storage_get" if args["path"].as_str().unwrap_or("").contains("/secret/") =>
             json!({"structuredContent": {"path": args["path"], "kind": "text", "size": 6, "value": "s3cr3t"}}),

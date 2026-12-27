@@ -42,10 +42,8 @@ SKILL_DIR = OMP / "skills/axknowledge"
 SKILL_MARK = ".axk-client"
 EXTENSION = OMP / "extensions/axknowledge-policy.ts"
 TOKEN = HOME / ".config/ax/storage-token"
-# Linux/macOS: OMP runs `!` header values as a shell command that reads the private token file.
-TOKEN_HEADER = "!printf 'Bearer %s' \"$(cat \"$HOME/.config/ax/storage-token\")\""
-# Windows: OMP resolves a header value that names an environment variable; the installer sets this
-# per-user variable (HKCU\Environment) instead of relying on a POSIX shell.
+# The 0.3.0 Windows header: the name of a user environment variable holding the bearer value (WO-30
+# replaced it; install and uninstall remove the variable an earlier install set).
 TOKEN_ENV = "AX_STORAGE_AUTHORIZATION"
 
 
@@ -71,11 +69,26 @@ def load_state():
     return json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else None
 
 
+def token_header(path, windows=WINDOWS):
+    """WO-30: the Authorization header OMP runs through its built-in brush shell on every OS. The token
+    stays in its private file; on Windows '\\' becomes '/' so brush does not read it as an escape."""
+    path = str(path).replace("\\", "/") if windows else str(path)
+    if "'" in path:
+        raise Stop(f"the storage token path {path} contains a quote; use the MCP-only setup in /mcp.md")
+    return f"!printf 'Bearer %s' \"$(cat '{path}')\""
+
+
 def mcp_entry(url, token):
     entry = {"type": "http", "url": url}
     if token:
-        entry["headers"] = {"Authorization": TOKEN_ENV if WINDOWS else TOKEN_HEADER}
+        entry["headers"] = {"Authorization": token_header(TOKEN)}
     return entry
+
+
+def old_env(state):
+    """Whether the user environment variable holds the bearer value an 0.3.0 install put there."""
+    header = ((state or {}).get("mcp", {}).get("entry") or {}).get("headers", {}).get("Authorization")
+    return header == TOKEN_ENV and (user_env(TOKEN_ENV) or "").startswith("Bearer ")
 
 
 def read_config(path):
@@ -185,8 +198,8 @@ def plan_items(a, manifest, state):
         items.append(f"update MCP server 'ax' in {a.omp_config} (backup first)")
     if a.storage_token_file:
         items.append(f"copy storage token to {TOKEN} (private to this user)")
-        if WINDOWS:
-            items.append(f"set the per-user environment variable {TOKEN_ENV} (read by OMP for the header)")
+    if old_env(state):
+        items.append(f"remove the per-user environment variable {TOKEN_ENV} (the MCP setting reads the token file now)")
     if a.mode == "full":
         python_ok(a.python)
         if not a.no_venv:
@@ -297,8 +310,6 @@ def store_token(source):
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(value + "\n")
     os.chmod(TOKEN, 0o600)
-    if WINDOWS:
-        user_env(TOKEN_ENV, "Bearer " + value)
     return str(TOKEN)
 
 
@@ -311,7 +322,8 @@ def install(a):
         raise Stop(f"release {a.tag} does not support {PLATFORM}; use the MCP-only setup in /mcp.md")
     full = a.mode == "full"
     same = bool(state) and state["version"] == manifest["version"] and state["mode"] == a.mode
-    if same and not a.storage_token_file:
+    env_old = old_env(state)
+    if same and not a.storage_token_file and not env_old:
         print(f"axk {manifest['version']} already installed ({a.mode}); nothing to change")
         return
     zip_data = None
@@ -343,15 +355,16 @@ def install(a):
     if config["mcpServers"].get("ax") != entry:
         config["mcpServers"]["ax"] = entry
         write_config(a.omp_config, config)
+    # Only after the header stopped naming it, so OMP never sees a header without a value.
+    if env_old:
+        user_env(TOKEN_ENV, delete=True)
     DATA.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(dict(version=manifest["version"], tag=a.tag, mode=a.mode, token=token,
                                      release=str(release) if release else None,
                                      mcp=dict(config=str(a.omp_config), entry=entry), owned=owned_items),
                                 indent=1), encoding="utf-8")
     # Older releases stay until uninstall so a manual rollback needs no download.
-    print(f"installed axk {manifest['version']} ({a.mode}). Reload MCP (OMP: /mcp reload"
-          + (", and restart OMP so it sees " + TOKEN_ENV if WINDOWS and a.storage_token_file else "")
-          + "), then call server_info" + (f" or run: {LAUNCHER} doctor" if full else ""))
+    print(f"installed axk {manifest['version']} ({a.mode}). Reload MCP (OMP: /mcp reload), then call server_info" + (f" or run: {LAUNCHER} doctor" if full else ""))
 
 
 def uninstall(a):
@@ -366,7 +379,7 @@ def uninstall(a):
     plan = [f"remove {p}" for p in targets] + [f"remove {DATA}"]
     if drop_entry:
         plan.append(f"remove MCP server 'ax' from {config_path} (backup first)")
-    env_ours = WINDOWS and state.get("token") and (user_env(TOKEN_ENV) or "").startswith("Bearer ")
+    env_ours = old_env(state)
     if env_ours:
         plan.append(f"remove the per-user environment variable {TOKEN_ENV}")
     if a.remove_token and state.get("token"):

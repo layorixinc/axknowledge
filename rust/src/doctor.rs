@@ -63,12 +63,33 @@ pub fn versions(info: Option<&Value>, skill: &Path) -> Map<String, Value> {
     out
 }
 
+/// WO-30: how the OMP 'ax' entry passes the storage token, named without showing any value.
+pub fn header_kind(entry: Option<&Value>, token: &Path) -> &'static str {
+    let Some(auth) = entry.and_then(|e| e["headers"]["Authorization"].as_str()) else {
+        return "none";
+    };
+    if auth == "AX_STORAGE_AUTHORIZATION" {
+        return "environment";
+    }
+    match crate::install::token_header(&token.display().to_string(), cfg!(windows)) {
+        Ok(h) if h == auth => "command",
+        _ => "other",
+    }
+}
+
+fn omp_entry() -> Option<Value> {
+    let data = std::fs::read(crate::util::home().join(".omp/agent/mcp.json")).ok()?;
+    let config: Value = serde_json::from_slice(&data).ok()?;
+    config["mcpServers"].get("ax").cloned()
+}
+
 /// WO-25: whether this PC has a usable storage token, checked with a value-free request.
 pub fn storage_check(url: &str) -> Value {
     let path = token_file();
     let file = path.display().to_string();
+    let header = header_kind(omp_entry().as_ref(), &path);
     if !path.exists() {
-        return json!({"token_file": file, "configured": false});
+        return json!({"token_file": file, "configured": false, "mcp_header": header});
     }
     let check = || -> Result<()> {
         let token = load_token(&path)?;
@@ -81,7 +102,7 @@ pub fn storage_check(url: &str) -> Value {
         Ok(()) => json!("ok"),
         Err(e) => e.extra.get("code").cloned().unwrap_or(json!(e.message)),
     };
-    json!({"token_file": file, "configured": true, "access": access})
+    json!({"token_file": file, "configured": true, "access": access, "mcp_header": header})
 }
 
 pub fn doctor(url: &str) -> Result<Value> {
@@ -100,6 +121,11 @@ pub fn doctor(url: &str) -> Result<Value> {
     let info = if tools.iter().any(|t| t["name"] == "server_info") { Some(session.call("server_info", Map::new())?) } else { None };
     let mut report = versions(info.as_ref(), &home().join(".omp/agent/skills/axknowledge/SKILL.md"));
     let mut storage = storage_check(url).as_object().unwrap().clone();
+    if storage["mcp_header"] == "environment" {
+        if let Some(Value::Array(advice)) = report.get_mut("advice") {
+            advice.push(json!("The MCP setting still reads the storage token from AX_STORAGE_AUTHORIZATION: run axk self-update (or axk install) to read the token file instead."));
+        }
+    }
     storage.insert("server".into(), info.as_ref().and_then(|i| i.get("storage")).cloned().unwrap_or(Value::Null));
     report.insert("storage".into(), Value::Object(storage));
     let mut out = Map::new();
@@ -138,5 +164,19 @@ mod tests {
         assert_eq!(update_state("0.10.0", &json!({"version": "0.9.0", "min_version": "0.1.0"})), None, "numeric, not text order");
         let none = versions(None, Path::new("/nonexistent"));
         assert_eq!(none["server"], Value::Null);
+    }
+
+    #[test]
+    fn d1_header_kinds_never_show_values() {
+        let token = Path::new("/h/.config/ax/storage-token");
+        let entry = |auth: &str| json!({"type": "http", "url": "u", "headers": {"Authorization": auth}});
+        let command = crate::install::token_header("/h/.config/ax/storage-token", false).unwrap();
+        assert_eq!(header_kind(Some(&entry(&command)), token), "command");
+        assert_eq!(header_kind(Some(&entry("AX_STORAGE_AUTHORIZATION")), token), "environment");
+        assert_eq!(header_kind(Some(&json!({"type": "http", "url": "u"})), token), "none");
+        assert_eq!(header_kind(None, token), "none");
+        assert_eq!(header_kind(Some(&entry("Bearer secret-value")), token), "other");
+        let other = crate::install::token_header("/elsewhere/token", false).unwrap();
+        assert_eq!(header_kind(Some(&entry(&other)), token), "other");
     }
 }

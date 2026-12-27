@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 const SKILL: &[u8] = include_bytes!("../../skills/axknowledge/SKILL.md");
 const POLICY: &[u8] = include_bytes!("../../axknowledge-policy.ts");
 const SKILL_MARK: &str = ".axk-rust";
-const TOKEN_HEADER: &str = "!printf 'Bearer %s' \"$(cat \"$HOME/.config/ax/storage-token\")\"";
+/// The 0.3.0 Windows header: the name of a user environment variable holding the bearer value.
 const TOKEN_ENV: &str = "AX_STORAGE_AUTHORIZATION";
 const RELEASES: &str = "https://github.com/layorixinc/axknowledge/releases/download/";
 
@@ -83,12 +83,28 @@ fn write_config(path: &Path, data: &Value) -> Result<()> {
     write_atomic(path, text.as_bytes()).map_err(io(path))
 }
 
-fn entry(url: &str, token: bool) -> Value {
-    let mut e = json!({"type": "http", "url": url});
-    if token {
-        e["headers"] = json!({"Authorization": if cfg!(windows) { TOKEN_ENV } else { TOKEN_HEADER }});
+/// WO-30: the Authorization header OMP runs through its built-in brush shell on every OS. The token
+/// stays in its private file; `windows` turns '\\' into '/' so brush does not read it as an escape.
+pub fn token_header(path: &str, windows: bool) -> Result<String> {
+    let path = if windows { path.replace('\\', "/") } else { path.to_string() };
+    if path.contains('\'') {
+        return Err(stop(format!("the storage token path {path} contains a quote; use the MCP-only setup in /mcp.md")));
     }
-    e
+    Ok(format!("!printf 'Bearer %s' \"$(cat '{path}')\""))
+}
+
+fn entry(url: &str, token: Option<&Path>) -> Result<Value> {
+    let mut e = json!({"type": "http", "url": url});
+    if let Some(path) = token {
+        e["headers"] = json!({"Authorization": token_header(&path.display().to_string(), cfg!(windows))?});
+    }
+    Ok(e)
+}
+
+/// Whether the user environment variable holds the bearer value an 0.3.0 install put there.
+fn old_env(state: &Option<Value>) -> bool {
+    state.as_ref().is_some_and(|s| s["mcp"]["entry"]["headers"]["Authorization"] == TOKEN_ENV)
+        && user_env(TOKEN_ENV, None).ok().flatten().is_some_and(|v| v.starts_with("Bearer "))
 }
 
 fn file_sha(path: &Path) -> Option<String> {
@@ -173,9 +189,6 @@ fn store_token(p: &Paths, source: &str) -> Result<String> {
         f.write_all(format!("{value}\n").as_bytes()).map_err(io(&p.token))?;
     }
     set_mode(&p.token, 0o600).map_err(io(&p.token))?;
-    if cfg!(windows) {
-        user_env(TOKEN_ENV, Some(Some(&format!("Bearer {value}")))).map_err(|e| stop(format!("{TOKEN_ENV}: {e}")))?;
-    }
     Ok(p.token.display().to_string())
 }
 
@@ -199,7 +212,8 @@ pub fn install(m: &ArgMatches) -> Result<()> {
     let me_path = current_exe()?;
     let me = std::fs::read(&me_path).map_err(io(&me_path))?;
     let token = token_source.is_some() || state.as_ref().is_some_and(|s| s["token"].is_string());
-    let want = entry(&url, token);
+    let want = entry(&url, token.then_some(p.token.as_path()))?;
+    let env_old = old_env(&state);
     let config = read_config(&p.config)?;
     let current = config["mcpServers"].get("ax");
     let full = mode == "full";
@@ -208,7 +222,7 @@ pub fn install(m: &ArgMatches) -> Result<()> {
     let skill_same = owned_skill(&p) && std::fs::read(p.skill.join("SKILL.md")).ok().as_deref() == Some(SKILL);
     let ext_same = file_sha(&p.extension) == Some(sha256_hex(POLICY));
     let recorded = state.as_ref().map(|s| (s["version"].as_str(), s["mode"].as_str()));
-    if recorded == Some((Some(VERSION), Some(mode))) && token_source.is_none() && current == Some(&want)
+    if recorded == Some((Some(VERSION), Some(mode))) && token_source.is_none() && current == Some(&want) && !env_old
         && (!full || (binary_same && skill_same && ext_same))
     {
         println!("axk {VERSION} already installed ({mode}); nothing to change");
@@ -224,9 +238,9 @@ pub fn install(m: &ArgMatches) -> Result<()> {
     }
     if token_source.is_some() {
         items.push(format!("copy storage token to {} (private to this user)", p.token.display()));
-        if cfg!(windows) {
-            items.push(format!("set the per-user environment variable {TOKEN_ENV} (read by OMP for the header)"));
-        }
+    }
+    if env_old {
+        items.push(format!("remove the per-user environment variable {TOKEN_ENV} (the MCP setting reads the token file now)"));
     }
     if full {
         let checks: [(&Path, bool, bool); 3] = [
@@ -283,12 +297,15 @@ pub fn install(m: &ArgMatches) -> Result<()> {
         config["mcpServers"]["ax"] = want.clone();
         write_config(&p.config, &config)?;
     }
+    // Only after the header stopped naming it, so OMP never sees a header without a value.
+    if env_old {
+        user_env(TOKEN_ENV, Some(None)).map_err(|e| stop(format!("{TOKEN_ENV}: {e}")))?;
+    }
     let record = json!({"version": VERSION, "mode": mode, "token": token_path,
         "mcp": {"config": p.config.display().to_string(), "entry": want}, "owned": owned});
     write_atomic(&p.state, serde_json::to_string_pretty(&record).unwrap().as_bytes()).map_err(io(&p.state))?;
-    let restart = if cfg!(windows) && token_source.is_some() { format!(", and restart OMP so it sees {TOKEN_ENV}") } else { String::new() };
     let doctor = if full { format!(" or run: {} doctor", p.bin.display()) } else { String::new() };
-    println!("installed axk {VERSION} ({mode}). Reload MCP (OMP: /mcp reload{restart}), then call server_info{doctor}");
+    println!("installed axk {VERSION} ({mode}). Reload MCP (OMP: /mcp reload), then call server_info{doctor}");
     Ok(())
 }
 
@@ -308,8 +325,7 @@ pub fn uninstall(m: &ArgMatches) -> Result<()> {
     let extension = owned_extension(&p, &state).then(|| p.extension.clone());
     let mut config = read_config(&p.config)?;
     let drop_entry = config["mcpServers"].get("ax") == Some(&s["mcp"]["entry"]);
-    let env_ours = cfg!(windows) && s["token"].is_string()
-        && user_env(TOKEN_ENV, None).ok().flatten().is_some_and(|v| v.starts_with("Bearer "));
+    let env_ours = old_env(&state);
     let remove_token = m.get_flag("remove_token") && s["token"].is_string();
     let mut plan: Vec<String> = [&skill, &extension, &binary].iter().filter_map(|x| x.as_ref()).map(|x| format!("remove {}", x.display())).collect();
     plan.push(format!("remove {}", p.data.display()));
@@ -437,4 +453,27 @@ pub fn update(m: &ArgMatches, url: &str) -> Result<()> {
     }
     println!("updated axk to {version}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn h1_header_reads_the_token_file_by_absolute_path() {
+        // WO-30: one form on every OS; Windows paths use '/' so brush does not read '\\' as an escape.
+        assert_eq!(
+            token_header("C:\\Users\\Kim Lee\\.config\\ax\\storage-token", true).unwrap(),
+            "!printf 'Bearer %s' \"$(cat 'C:/Users/Kim Lee/.config/ax/storage-token')\""
+        );
+        assert_eq!(
+            token_header("/home/a b/.config/ax/storage-token", false).unwrap(),
+            "!printf 'Bearer %s' \"$(cat '/home/a b/.config/ax/storage-token')\""
+        );
+    }
+
+    #[test]
+    fn h2_a_quote_in_the_path_is_refused() {
+        assert!(token_header("/home/o'neil/.config/ax/storage-token", false).is_err());
+    }
 }

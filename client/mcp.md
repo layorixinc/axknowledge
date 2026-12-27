@@ -8,7 +8,7 @@ ax는 팀이 함께 쓰는 기억 장치다. 프로젝트별 결정·실험 결�
 
 ## 에이전트가 먼저 지킬 것
 1. 설정을 바꾸기 전에 **사용자에게 변경 내용(파일 경로와 추가할 항목)을 보여 주고 승인**받는다. 기존 MCP 항목을 지우거나 덮어쓰지 않는다. 같은 이름(`ax`)이 이미 있으면 멈추고 묻는다.
-2. 토큰 값은 채팅·명령 인자·설정 파일 본문·Git·로그에 넣지 않는다. 설정에는 토큰 파일을 읽는 명령(Windows는 환경 변수 이름)만 둔다.
+2. 토큰 값은 채팅·명령 인자·설정 파일 본문·Git·로그에 넣지 않는다. 설정에는 토큰 파일을 읽는 명령만 둔다.
 3. 전역 설정(모든 프로젝트)과 프로젝트 설정(이 폴더만) 중 어디에 둘지 사용자에게 묻는다.
 
 ## 접속 조건과 위험
@@ -38,21 +38,16 @@ OMP 기준. 전역은 `~/.omp/agent/mcp.json`, 프로젝트는 `<프로젝트>/.
 2. 이 PC의 사용자만 읽는 곳에 둔다: `~/.config/ax/storage-token` (Windows: `%USERPROFILE%\.config\ax\storage-token`).
 3. 위 `ax` 항목에 헤더를 추가한다. 전체 설치(4번)를 쓰면 설치기가 이 단계를 대신한다.
 
-**Linux·macOS**: 폴더 `chmod 700`, 파일 `chmod 600`. OMP는 `!`로 시작하는 값을 명령으로 실행해 결과를 헤더로 쓴다.
+OMP는 `!`로 시작하는 값을 자체 내장 셸(bash 호환, **Windows 포함 모든 OS에서 같음**)로 실행해 결과를 헤더로 쓴다. 경로는 **토큰 파일의 절대 경로**를 `/`로 써서 작은따옴표로 감싼다(경로에 `'`가 있으면 이 방식을 쓸 수 없다).
 
 ```json
-"headers": { "Authorization": "!printf 'Bearer %s' \"$(cat \"$HOME/.config/ax/storage-token\")\"" }
+"headers": { "Authorization": "!printf 'Bearer %s' \"$(cat '<홈 폴더>/.config/ax/storage-token')\"" }
 ```
+예: 홈 폴더가 Linux는 `/srv/me`, Windows는 `C:/Users/me`처럼 들어간다.
 
-**Windows**: OMP는 값이 환경 변수 이름이면 그 값을 쓴다. 사용자 환경 변수에 `Bearer <토큰>`을 넣고(PowerShell, 값이 화면에 나오지 않는다) OMP를 다시 시작한다.
+Linux·macOS는 폴더 `chmod 700`, 파일 `chmod 600`. 토큰을 바꾸면 파일만 교체하고 `/mcp reload`한다(OMP 재시작 불필요).
 
-```powershell
-[Environment]::SetEnvironmentVariable("AX_STORAGE_AUTHORIZATION", "Bearer " + (Get-Content -Raw "$HOME\.config\ax\storage-token").Trim(), "User")
-```
-```json
-"headers": { "Authorization": "AX_STORAGE_AUTHORIZATION" }
-```
-사용자 환경 변수는 이 Windows 계정의 프로그램이 읽을 수 있다. 공용 계정에서는 쓰지 않는다.
+0.3.0 이하 Windows 설치본은 사용자 환경 변수 `AX_STORAGE_AUTHORIZATION`을 썼다. `axk self-update`(또는 `axk install`)가 헤더를 위 형식으로 바꾸고 설치기가 넣은 환경 변수를 지운다. `axk doctor`의 `storage.mcp_header`가 `command`이면 새 형식이다.
 
 토큰이 틀리면 연결 전체가 401로 거절된다(익명으로 바뀌지 않는다). 토큰이 없으면 지식 도구만 쓴다.
 
@@ -83,7 +78,6 @@ xattr -d com.apple.quarantine axk-macos-universal   # macOS만, 브라우저로 
 
 - 서명하지 않은 파일이다. Windows SmartScreen이 막으면 "추가 정보 → 실행", macOS는 위 `xattr` 또는 "시스템 설정 → 개인정보 보호 및 보안 → 확인 없이 열기".
 - 설치 위치: `~/.local/bin/axk`(Windows `axk.exe`), 스킬 `~/.omp/agent/skills/axknowledge`, 확장 `~/.omp/agent/extensions/axknowledge-policy.ts`, 기록 `~/.local/share/axk/`, MCP 항목 `ax`(설정 파일은 먼저 백업). `~/.local/bin`이 PATH에 없으면 알려 준다.
-- Windows 저장소 토큰은 2번의 사용자 환경 변수 방식으로 설정된다. 설치 후 OMP를 다시 시작한다.
 - 같은 이름의 기존 MCP 항목·스킬·실행 파일이 axk 것이 아니거나 Python 설치본(5번)이 있으면 아무것도 바꾸지 않고 멈춘다. MCP 항목만 넣으려면 `install --mode mcp`.
 - 확인: `axk doctor`. 프로젝트 연결은 그 폴더에서 `axk init --profile development` 또는 `axk attach`.
 - 업데이트: `axk self-update`(서버가 알리는 릴리스를 GitHub에서 받아 `SHA256SUMS`와 대조한 뒤 교체, 실패하면 기존 파일 유지). 제거: `axk uninstall`(토큰 파일까지 지우려면 `--remove-token`).
@@ -94,7 +88,7 @@ Python으로 실행하는 같은 기능의 설치본이다. 실행 파일(4번)�
 신뢰 기준은 GitHub 공개 저장소의 **태그**다. 설치기와 릴리스 명세(manifest)는 GitHub에서 HTTPS로 받고, 큰 파일은 이 서버에서 받아 manifest의 SHA-256과 대조한다. `curl | sh`처럼 받은 내용을 바로 실행하지 않는다.
 
 1. 현재 릴리스 태그를 확인한다: MCP `server_info`의 `release.tag` 또는 `http://192.168.219.105:8742/client/manifest.json`의 `tag`.
-2. 설치기를 GitHub 태그에서 받아 **내용을 읽어 본 뒤** 실행한다(`<태그>` 예: `v0.3.0`). 실행하면 변경 계획을 보여 주고 승인을 묻는다. 저장소 권한도 넣으려면 `--storage-token-file <관리자에게 받은 파일>`을 붙인다.
+2. 설치기를 GitHub 태그에서 받아 **내용을 읽어 본 뒤** 실행한다(`<태그>` 예: `v0.3.1`). 실행하면 변경 계획을 보여 주고 승인을 묻는다. 저장소 권한도 넣으려면 `--storage-token-file <관리자에게 받은 파일>`을 붙인다.
 
 Linux·macOS:
 ```bash
@@ -112,7 +106,6 @@ py "$env:TEMP\axk-install.py" install --tag <태그>
 
 - Python: 3.11 이상. Ubuntu·Debian은 `sudo apt install python3-venv`, macOS 기본 `/usr/bin/python3`(3.9)는 안 되므로 python.org 또는 Homebrew Python, Windows는 python.org 설치본(`py` 실행기). 다른 Python은 `--python <경로>`. 조건이 안 맞으면 아무것도 바꾸지 않고 멈춘다.
 - 설치 위치: `~/.local/share/axk-client/`(릴리스별 폴더와 가상환경), 실행기 `~/.local/bin/axk`(Windows `axk.cmd`), 스킬·확장 `~/.omp/agent/skills/axknowledge`, `~/.omp/agent/extensions/axknowledge-policy.ts`, MCP 항목 `ax`(설정 파일은 먼저 백업). `~/.local/bin`이 PATH에 없으면 설치기가 알려 준다.
-- Windows 저장소 토큰: 2번의 사용자 환경 변수 방식으로 설정된다. 설치 후 OMP를 다시 시작한다.
 - 같은 이름의 기존 MCP 항목·스킬·실행기가 설치기 것이 아니면 아무것도 바꾸지 않고 멈춘다.
 - MCP 항목만 넣으려면 `--mode mcp`.
 - 확인: `axk doctor`(서버·CLI·스킬·도구 수·릴리스·저장소 접근을 보고). 프로젝트 연결은 그 폴더에서 `axk init --profile development` 또는 `axk attach`.
@@ -120,5 +113,5 @@ py "$env:TEMP\axk-install.py" install --tag <태그>
 
 ## 6. 제거
 - 실행 파일 설치: `axk uninstall`.
-- Python 설치본: `python3 /tmp/axk-install.py uninstall`, Windows는 `py "$env:TEMP\axk-install.py" uninstall`(설치기가 만든 것만 지운다. Windows 사용자 환경 변수도 지운다. 프로젝트 매핑·다른 설정·서버 데이터는 남는다. 토큰 파일까지 지우려면 `--remove-token`).
-- MCP만 직접 연결한 경우: 설정 파일에서 `ax` 항목만 지우고 MCP를 다시 불러온다. 토큰 파일 `~/.config/ax/storage-token`(Windows는 사용자 환경 변수 `AX_STORAGE_AUTHORIZATION`도)은 필요 없으면 지운다.
+- Python 설치본: `python3 /tmp/axk-install.py uninstall`, Windows는 `py "$env:TEMP\axk-install.py" uninstall`(설치기가 만든 것만 지운다. 0.3.0 이하가 만든 Windows 사용자 환경 변수도 지운다. 프로젝트 매핑·다른 설정·서버 데이터는 남는다. 토큰 파일까지 지우려면 `--remove-token`).
+- MCP만 직접 연결한 경우: 설정 파일에서 `ax` 항목만 지우고 MCP를 다시 불러온다. 토큰 파일 `~/.config/ax/storage-token`은 필요 없으면 지운다.

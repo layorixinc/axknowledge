@@ -150,18 +150,41 @@ def versions(info, cli, skill):
                 skill_current=skill_current, advice=advice)
 
 
+def header_kind(entry, token):
+    """WO-30: how the OMP 'ax' entry passes the storage token, named without showing any value."""
+    import axk
+
+    auth = ((entry or {}).get('headers') or {}).get('Authorization')
+    if not isinstance(auth, str):
+        return 'none'
+    if auth == 'AX_STORAGE_AUTHORIZATION':
+        return 'environment'
+    try:
+        return 'command' if auth == axk.token_header(str(token)) else 'other'
+    except axk.CliError:
+        return 'other'
+
+
+def omp_entry():
+    try:
+        return json.loads((Path.home() / '.omp/agent/mcp.json').read_text(encoding='utf-8'))['mcpServers'].get('ax')
+    except (OSError, ValueError, KeyError, AttributeError):
+        return None
+
+
 def storage_check(url, axk):
     """WO-25: whether this PC has a usable storage token, checked with a value-free request."""
     path = axk.token_file()
+    header = header_kind(omp_entry(), path)
     if not path.exists():
-        return dict(token_file=str(path), configured=False)
+        return dict(token_file=str(path), configured=False, mcp_header=header)
     try:
         token = axk.load_storage_token(path)
         asyncio.run(axk.run_session(url, lambda c: axk.call(c, 'storage_exists', {'path': 'global/axk-doctor/probe'}),
                                     token))
-        return dict(token_file=str(path), configured=True, access='ok')
+        return dict(token_file=str(path), configured=True, access='ok', mcp_header=header)
     except axk.CliError as exc:
-        return dict(token_file=str(path), configured=True, access=exc.extra.get('code') or str(exc))
+        return dict(token_file=str(path), configured=True, access=exc.extra.get('code') or str(exc), mcp_header=header)
 
 
 def run(ns, url, axk):
@@ -194,6 +217,9 @@ def run(ns, url, axk):
         available, info = asyncio.run(axk.run_session(url, check))
         report = versions(info, Path(axk.__file__), Path.home() / '.omp/agent/skills/axknowledge/SKILL.md')
         report['storage'] = dict(storage_check(url, axk), server=(info or {}).get('storage'))
+        if report['storage']['mcp_header'] == 'environment':
+            report['advice'].append('The MCP setting still reads the storage token from AX_STORAGE_AUTHORIZATION: '
+                                    'run axk self-update (or axk install) to read the token file instead.')
         if not spaces:
             # WO-25: a fresh PC still gets the server, version and storage report.
             report['advice'].insert(0, 'No project mapping here: run axk init or axk attach in a project folder.')

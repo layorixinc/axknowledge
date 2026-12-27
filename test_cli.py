@@ -149,6 +149,20 @@ class Doctor(unittest.TestCase):
             self.assertIsNone(versions(info, cli, skill)["update"])
 
 
+class Header(unittest.TestCase):
+    def test_d1_header_kinds_never_show_values(self):
+        from enrollment import header_kind
+
+        token = "/h/.config/ax/storage-token"
+        entry = lambda auth: {"type": "http", "url": "u", "headers": {"Authorization": auth}}
+        self.assertEqual(header_kind(entry(axk.token_header(token, windows=False)), token), "command")
+        self.assertEqual(header_kind(entry("AX_STORAGE_AUTHORIZATION"), token), "environment")
+        self.assertEqual(header_kind({"type": "http", "url": "u"}, token), "none")
+        self.assertEqual(header_kind(None, token), "none")
+        self.assertEqual(header_kind(entry("Bearer secret-value"), token), "other")
+        self.assertEqual(header_kind(entry(axk.token_header("/elsewhere/token", windows=False)), token), "other")
+
+
 class Registry(unittest.TestCase):
     def test_e1_concurrent_registrations_are_all_kept(self):
         # The project registry lock (flock on Linux/macOS, msvcrt on Windows) serializes writers.

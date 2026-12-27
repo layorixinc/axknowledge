@@ -278,7 +278,7 @@ fn r5_doctor_reports_rust_client_and_storage() {
     assert_eq!(out["update"], Value::Null);
     assert_eq!(out["cli_current"], true);
     assert_eq!(out["skill_current"], Value::Null, "no skill installed yet");
-    assert_eq!(out["storage"], json!({"token_file": h.path(".config/ax/storage-token").display().to_string(), "configured": false,
+    assert_eq!(out["storage"], json!({"token_file": h.path(".config/ax/storage-token").display().to_string(), "configured": false, "mcp_header": "none",
         "server": {"admin": true, "general": true}}));
     assert!(out["advice"][0].as_str().unwrap().starts_with("No project mapping here"));
 }

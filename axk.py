@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_URL = "http://192.168.219.105:8742/mcp"
-VERSION = "0.3.0"  # client release (WO-24); the server reports its release in server_info
+VERSION = "0.3.1"  # client release (WO-24); the server reports its release in server_info
 DEFAULT_TOKEN_FILE = "~/.config/ax/storage-token"
 
 FIELD_LIMITS = {"subject": 512, "relation": 100, "target": 512, "fact": 12000, "source": 2000}
@@ -251,6 +251,14 @@ COMMANDS: dict[str, tuple[str, str, Any, Any]] = {
 # ---------------------------------------------------------------------------
 # WO-25: storage commands. Values come from a file or stdin, never from arguments; a secret value is
 # only written to a new private file.
+
+def token_header(path: str, windows: bool = os.name == "nt") -> str:
+    """WO-30: the OMP Authorization header that reads the token file (same text as client/install.py)."""
+    path = str(path).replace("\\", "/") if windows else str(path)
+    if "'" in path:
+        raise CliError(f"the storage token path {path} contains a quote", EXIT_USAGE)
+    return f"!printf 'Bearer %s' \"$(cat '{path}')\""
+
 
 def token_file() -> Path:
     return Path(os.path.expanduser(os.environ.get("KG_STORAGE_TOKEN_FILE") or DEFAULT_TOKEN_FILE))

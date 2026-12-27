@@ -4,6 +4,14 @@ Install, update and removal: see `/mcp.md` on the server or `client/install.py -
 Recovery: an update that fails its check leaves the previous version active; to go back by hand,
 run `install.py install --tag <older tag>` (the older release is kept until uninstall).
 
+## 0.3.1 (2026-12-27)
+- Storage token (WO-30): every OS now uses the same MCP header, a command OMP runs in its built-in
+  shell to read `~/.config/ax/storage-token` by absolute path. Windows no longer sets the user
+  environment variable `AX_STORAGE_AUTHORIZATION`; `axk self-update` / `axk install` rewrites the
+  header of an earlier install and removes the variable it had set. Changing the token needs only the
+  file and `/mcp reload` (no OMP restart).
+- `axk doctor` reports `storage.mcp_header` (`command`, `environment`, `none`, `other`).
+
 ## 0.3.0 (2026-12-27)
 - Single-file `axk` (Rust, WO-29) for Windows, macOS (universal) and Linux (static), published as a
   GitHub Release with SHA256SUMS. No Python needed: `axk install`, `axk uninstall`, `axk self-update`.

@@ -102,6 +102,58 @@ class Installer(unittest.TestCase):
     def snapshot(self):
         return sorted(str(p.relative_to(self.home)) for p in self.home.rglob("*"))
 
+    def old_windows_install(self, env_value):
+        """The 0.3.0 Windows layout: the header names a user environment variable holding the value."""
+        stored = self.home / ".config/ax/storage-token"
+        stored.parent.mkdir(parents=True)
+        stored.write_text("t" * 64 + "\n")
+        entry = {"type": "http", "url": self.server + "/mcp", "headers": {"Authorization": "AX_STORAGE_AUTHORIZATION"}}
+        config = self.home / ".omp/agent/mcp.json"
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps({"mcpServers": {"ax": entry}}))
+        state = self.home / ".local/share/axk-client/installed.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps(dict(version="0.3.0", tag="v0.3.0", mode="mcp", token=str(stored), release=None,
+                                         mcp=dict(config=str(config), entry=entry), owned={})))
+        Path(self.env["AXK_USER_ENV_FILE"]).write_text(json.dumps({"AX_STORAGE_AUTHORIZATION": env_value}))
+        return stored
+
+    def test_m1_update_from_the_windows_environment_variable(self):
+        # WO-30: decided by the install record, so this runs on every OS.
+        stored = self.old_windows_install("Bearer " + "t" * 64)
+        out = self.run_installer("install", "--tag", "v1.0.0", "--mode", "mcp").stdout
+        self.assertIn("remove the per-user environment variable AX_STORAGE_AUTHORIZATION", out)
+        self.assertNotIn("restart OMP", out)
+        header = self.mcp["mcpServers"]["ax"]["headers"]["Authorization"]
+        self.assertEqual(header, "!printf 'Bearer %s' \"$(cat '" + str(stored).replace("\\", "/") + "')\"")
+        self.assertEqual(self.user_env, {})
+
+    def test_m2_a_foreign_environment_value_stays(self):
+        self.old_windows_install("set by the user")
+        self.run_installer("install", "--tag", "v1.0.0", "--mode", "mcp")
+        self.assertEqual(self.user_env, {"AX_STORAGE_AUTHORIZATION": "set by the user"})
+
+    def test_m3_uninstall_removes_the_old_environment_variable(self):
+        self.old_windows_install("Bearer " + "t" * 64)
+        self.run_installer("uninstall")
+        self.assertEqual(self.user_env, {})
+        self.assertEqual(self.mcp["mcpServers"], {})
+
+    def test_h1_h2_header_and_client_agree(self):
+        sys.path.insert(0, str(ROOT / "client"))
+        try:
+            import install
+        finally:
+            sys.path.pop(0)
+        import axk
+        windows = "C:\\Users\\Kim Lee\\.config\\ax\\storage-token"
+        self.assertEqual(install.token_header(windows, windows=True),
+                         "!printf 'Bearer %s' \"$(cat 'C:/Users/Kim Lee/.config/ax/storage-token')\"")
+        for path, win in ((windows, True), ("/home/a b/.config/ax/storage-token", False)):
+            self.assertEqual(install.token_header(path, windows=win), axk.token_header(path, windows=win))
+        with self.assertRaises(install.Stop):
+            install.token_header("/home/o'neil/.config/ax/storage-token", windows=False)
+
     def test_i1_i2_install_twice_keeps_other_settings(self):
         config = self.home / ".omp/agent/mcp.json"
         config.parent.mkdir(parents=True)
@@ -207,15 +259,12 @@ class Installer(unittest.TestCase):
         self.assertEqual(stored.read_text().strip(), "t" * 64)
         header = self.mcp["mcpServers"]["ax"]["headers"]["Authorization"]
         self.assertNotIn("t" * 64, header)
-        if WINDOWS:
-            # OMP reads a header value naming an environment variable from its environment.
-            self.assertEqual(header, "AX_STORAGE_AUTHORIZATION")
-            self.assertEqual(self.user_env, {"AX_STORAGE_AUTHORIZATION": "Bearer " + "t" * 64})
-        else:
+        # WO-30: the same header command on every OS, reading the private file; no user environment variable.
+        self.assertEqual(header, "!printf 'Bearer %s' \"$(cat '" + str(stored).replace("\\", "/") + "')\"")
+        self.assertEqual(self.user_env, {})
+        if not WINDOWS:
             self.assertEqual(stored.stat().st_mode & 0o777, 0o600)
             self.assertEqual(stored.parent.stat().st_mode & 0o777, 0o700)
-            self.assertTrue(header.startswith("!") and "storage-token" in header)
-            # The header command OMP runs yields the bearer value.
             value = subprocess.run(["sh", "-c", header[1:]], capture_output=True, text=True, env=self.env).stdout
             self.assertEqual(value, "Bearer " + "t" * 64)
         self.assertFalse((self.home / LAUNCHER).exists())

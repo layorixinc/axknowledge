@@ -45,3 +45,17 @@ jobs:
       - run: cargo test --locked --manifest-path rust/Cargo.toml
       - run: cargo build --locked --release --manifest-path rust/Cargo.toml
       - run: node client/check-policy.mjs axknowledge-policy.ts rust/target/release/axk${{ runner.os == 'Windows' && '.exe' || '' }}
+      - uses: oven-sh/setup-bun@v2
+      - name: storage token header runs in OMP's shell (WO-30)
+        shell: bash
+        run: |
+          home="$RUNNER_TEMP/home with space"
+          mkdir -p "$home" && cd "$home"
+          bun add @oh-my-pi/pi-natives@17.3.3
+          printf 'fake-token-%s\n' 1234567890123456789012345678901234567890 > given-token
+          HOME="$home" USERPROFILE="$home" AXK_USER_ENV_FILE="$RUNNER_TEMP/user-env.json" \
+            "$GITHUB_WORKSPACE/rust/target/release/axk${{ runner.os == 'Windows' && '.exe' || '' }}" install --mode mcp \
+            --server http://127.0.0.1:1 --yes --storage-token-file given-token
+          test ! -s "$RUNNER_TEMP/user-env.json" || test "$(cat "$RUNNER_TEMP/user-env.json")" = "{}"
+          PI_NATIVES_DIR="$home/node_modules/@oh-my-pi/pi-natives" bun "$GITHUB_WORKSPACE/client/check-header.mjs" \
+            "$home/.omp/agent/mcp.json" "Bearer fake-token-1234567890123456789012345678901234567890"

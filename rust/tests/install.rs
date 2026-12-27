@@ -21,6 +21,25 @@ fn install(h: &Home, extra: &[&str]) -> Run {
     axk(&args, h, None, None)
 }
 
+fn slashed(path: &std::path::Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
+/// The 0.3.0 Windows layout: the header names a user environment variable holding the bearer value.
+fn old_windows_install(h: &Home, env_value: &str) {
+    let stored = h.path(".config/ax/storage-token");
+    std::fs::create_dir_all(stored.parent().unwrap()).unwrap();
+    std::fs::write(&stored, format!("{TOKEN}\n")).unwrap();
+    let entry = json!({"type": "http", "url": "http://127.0.0.1:1/mcp", "headers": {"Authorization": "AX_STORAGE_AUTHORIZATION"}});
+    std::fs::create_dir_all(h.path(".omp/agent")).unwrap();
+    std::fs::write(h.path(".omp/agent/mcp.json"), json!({"mcpServers": {"ax": entry}}).to_string()).unwrap();
+    std::fs::create_dir_all(h.path(".local/share/axk")).unwrap();
+    let state = json!({"version": "0.3.0", "mode": "mcp", "token": stored.display().to_string(),
+        "mcp": {"config": h.path(".omp/agent/mcp.json").display().to_string(), "entry": entry}, "owned": {}});
+    std::fs::write(h.path(".local/share/axk/installed.json"), state.to_string()).unwrap();
+    std::fs::write(h.dir.with_extension("user-env.json"), json!({"AX_STORAGE_AUTHORIZATION": env_value}).to_string()).unwrap();
+}
+
 fn ok(run: &Run) {
     assert_eq!(run.code, 0, "stdout: {}\nstderr: {}", run.stdout, run.stderr);
 }
@@ -130,26 +149,26 @@ fn i6_mcp_only_with_storage_token() {
     assert_eq!(std::fs::read_to_string(&stored).unwrap().trim(), TOKEN);
     let header = mcp(&h)["mcpServers"]["ax"]["headers"]["Authorization"].as_str().unwrap().to_string();
     assert!(!header.contains(TOKEN));
-    if WINDOWS {
-        assert_eq!(header, "AX_STORAGE_AUTHORIZATION");
-        assert_eq!(h.user_env(), json!({"AX_STORAGE_AUTHORIZATION": format!("Bearer {TOKEN}")}));
-    } else {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&stored).unwrap().permissions().mode() & 0o777, 0o600);
-            assert_eq!(std::fs::metadata(stored.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
-        }
-        assert!(header.starts_with('!'));
-        let out = std::process::Command::new("sh").arg("-c").arg(&header[1..]).env("HOME", &h.dir).output().unwrap();
+    // WO-30: the same header command on every OS, reading the private file; no user environment variable.
+    assert_eq!(header, format!("!printf 'Bearer %s' \"$(cat '{}')\"", slashed(&stored)));
+    assert_eq!(h.user_env(), json!({}));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&stored).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(stored.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        let out = std::process::Command::new("sh").arg("-c").arg(&header[1..]).output().unwrap();
         assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("Bearer {TOKEN}"));
     }
     assert!(!installed(&h).exists() && !h.path(".omp/agent/skills").exists());
 }
 
+/// The tag of this build: the update tests "update" to the same version.
+const TAG: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+
 fn release_dir(h: &Home, binary: &[u8], sums_for: Option<&[u8]>) -> PathBuf {
     use sha2::{Digest, Sha256};
-    let dir = h.path("release/v0.3.0");
+    let dir = h.path(&format!("release/{TAG}"));
     std::fs::create_dir_all(&dir).unwrap();
     let name = if WINDOWS { "axk-windows-x86_64.exe" } else if cfg!(target_os = "macos") { "axk-macos-universal" } else { "axk-linux-x86_64" };
     std::fs::write(dir.join(name), binary).unwrap();
@@ -166,16 +185,16 @@ fn u1_update_checks_the_release_hash() {
     let base = release_dir(&h, &binary, Some(b"something else"));
     h.env.push(("AXK_RELEASE_BASE".into(), format!("{}/", url_of(&base))));
     let before = std::fs::read(installed(&h)).unwrap();
-    let run = run_in(&installed(&h), &["self-update", "--tag", "v0.3.0", "--force"], &h, &h.dir, None, None);
+    let run = run_in(&installed(&h), &["self-update", "--tag", TAG, "--force"], &h, &h.dir, None, None);
     assert_eq!(run.code, 1, "{}", run.stdout);
     assert!(run.stderr.contains("SHA-256"), "{}", run.stderr);
     assert_eq!(std::fs::read(installed(&h)).unwrap(), before, "a failed update keeps the working binary");
 
     release_dir(&h, &binary, None);
-    let run = run_in(&installed(&h), &["self-update", "--tag", "v0.3.0"], &h, &h.dir, None, None);
+    let run = run_in(&installed(&h), &["self-update", "--tag", TAG], &h, &h.dir, None, None);
     ok(&run);
     assert!(run.stdout.contains("already"), "{}", run.stdout);
-    let run = run_in(&installed(&h), &["self-update", "--tag", "v0.3.0", "--force"], &h, &h.dir, None, None);
+    let run = run_in(&installed(&h), &["self-update", "--tag", TAG, "--force"], &h, &h.dir, None, None);
     ok(&run);
     std::thread::sleep(std::time::Duration::from_millis(500));
     let version = run_in(&installed(&h), &["--version"], &h, &h.dir, None, None);
@@ -186,4 +205,38 @@ fn u1_update_checks_the_release_hash() {
 fn url_of(path: &std::path::Path) -> String {
     let p = path.display().to_string().replace('\\', "/");
     if p.starts_with('/') { format!("file://{p}") } else { format!("file:///{p}") }
+}
+
+#[test]
+fn m1_update_from_the_windows_environment_variable() {
+    // WO-30: install (also run by self-update) moves the header into the MCP setting and removes the
+    // environment variable it set before. Decided by the install record, so this runs on every OS.
+    let h = Home::new();
+    old_windows_install(&h, &format!("Bearer {TOKEN}"));
+    let run = install(&h, &["--mode", "mcp"]);
+    ok(&run);
+    assert!(run.stdout.contains("remove the per-user environment variable AX_STORAGE_AUTHORIZATION"), "{}", run.stdout);
+    let header = mcp(&h)["mcpServers"]["ax"]["headers"]["Authorization"].as_str().unwrap().to_string();
+    assert_eq!(header, format!("!printf 'Bearer %s' \"$(cat '{}')\"", slashed(&h.path(".config/ax/storage-token"))));
+    assert_eq!(h.user_env(), json!({}));
+    assert!(!run.stdout.contains("restart OMP"), "{}", run.stdout);
+    // Nothing left to change on a second run.
+    assert!(install(&h, &["--mode", "mcp"]).stdout.contains("nothing to change"));
+}
+
+#[test]
+fn m2_a_foreign_environment_value_stays() {
+    let h = Home::new();
+    old_windows_install(&h, "set by the user");
+    ok(&install(&h, &["--mode", "mcp"]));
+    assert_eq!(h.user_env(), json!({"AX_STORAGE_AUTHORIZATION": "set by the user"}));
+}
+
+#[test]
+fn m3_uninstall_removes_the_old_environment_variable() {
+    let h = Home::new();
+    old_windows_install(&h, &format!("Bearer {TOKEN}"));
+    ok(&axk(&["uninstall", "--yes"], &h, None, None));
+    assert_eq!(h.user_env(), json!({}));
+    assert_eq!(mcp(&h)["mcpServers"], json!({}));
 }
